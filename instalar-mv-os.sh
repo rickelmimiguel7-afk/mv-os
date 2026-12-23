@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# MV OS 1.3.0 - painel para Ubuntu Server
-# Novidade: Navegador próprio: o Crafty, o Nextcloud e os apps abrem dentro do MV OS
-# Novidade: Vários apps abertos ao mesmo tempo, com abas, tela cheia e atalho no menu
+# MV OS 1.3.1 - painel para Ubuntu Server
+# Novidade: A barra de atualização aparece em qualquer tela, mesmo quando ele se atualiza sozinho
+# Novidade: A página se recarrega sozinha quando chega uma versão nova
+# Novidade: Menu do lado mais compacto em telas baixas
 #
 #   Instalar:      sudo bash instalar-mv-os.sh
 #   Atualizar pela rede:  sudo bash instalar-mv-os.sh --repo SEU-USUARIO/mv-os
@@ -88,7 +89,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import janela
 
-VERSAO = "1.3.0"
+VERSAO = "1.3.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
@@ -1027,7 +1028,7 @@ def estado_dono():
 
 # Tudo que um membro pode usar. O que nao esta aqui e so do dono.
 LIVRES = {"/api/" + r for r in ("estado inicio arquivos lixeira enviar papel pasta renomear mover excluir compartilhar buscar fotos texto "
-                                "compactar extrair tarefa visual senha sair abrir").split()}
+                                "compactar extrair tarefa visual senha sair abrir progresso").split()}
 
 
 class Painel(BaseHTTPRequestHandler):
@@ -1129,7 +1130,12 @@ class Painel(BaseHTTPRequestHandler):
         if rota == "/api/texto":
             return self.enviar(ler_texto(q.get("p")))
         if rota == "/api/progresso":
-            return self.enviar((ler("/run/mvos-atualizacao.json") or "{}").encode())
+            try:
+                p = json.loads(ler("/run/mvos-atualizacao.json") or "{}")
+            except ValueError:
+                p = {}
+            p["ativo"] = bool(p) and p["pct"] < 100 and not p.get("erro") and time.time() - p.get("quando", 0) < 240
+            return self.enviar({**p, "versao": VERSAO})
         if rota == "/api/monitor":
             return self.enviar({"passado": list(medidor.passado), "processos": processos()})
         if rota == "/api/contas":
@@ -2462,6 +2468,7 @@ cat > "$PASTA/index.html" <<'FIM_MVOS_ARQUIVO'
 </div>
 <div id="envios" class="solido" hidden></div>
 <dialog id="caixa"></dialog>
+<div id="faixa" class="solido" role="status" hidden></div>
 <div id="aviso" role="status" hidden></div>
 <input type="file" id="escolher" multiple hidden>
 <input type="file" id="escolherPasta" webkitdirectory hidden>
@@ -2738,7 +2745,7 @@ dialog[open],dialog[open]::backdrop,#envios{animation:surgir .18s ease-out}
 .quadros{columns:2 400px;column-gap:16px}.quadros>*{break-inside:avoid;margin-bottom:16px}
 .quadros .opcao{grid-template-columns:150px minmax(0,1fr)}
 .pilhaf{display:grid;gap:14px}
-.fatos{display:grid;grid-template-columns:auto 1fr;gap:0 20px;margin:0}.fatos>*{padding:10px 0;margin:0;border-top:1px solid rgb(var(--t)/.1)}.fatos dt{color:rgb(var(--t)/.8)}.fatos dd{text-align:right;overflow-wrap:anywhere}.fatos>:nth-child(-n+2){border-top:0;padding-top:0}
+.fatos{display:grid;grid-template-columns:auto 1fr;gap:0;margin:0}.fatos dt{padding-right:20px!important}.fatos>*{padding:10px 0;margin:0;border-top:1px solid rgb(var(--t)/.1)}.fatos dt{color:rgb(var(--t)/.8)}.fatos dd{text-align:right;overflow-wrap:anywhere}.fatos>:nth-child(-n+2){border-top:0;padding-top:0}
 .quadro>.caixinha{max-width:none}
 @media(min-width:1181px){.casa.dela>:is([data-b=recentes],[data-b=fotos]){grid-column:span 6}}
 @media(max-width:1180px){.casa>[data-b]{grid-column:span 12}.casa>:is([data-b=servicos],[data-b=espaco],[data-b=backup]){grid-column:span 6}.medidores{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -2773,6 +2780,13 @@ dialog[open],dialog[open]::backdrop,#envios{animation:surgir .18s ease-out}
 [data-menu=baixo] #abertos{display:none}
 @media(max-width:780px){#abertos{display:none}.navegando #painel{padding:0}#navegador,[data-menu=baixo] #navegador{height:calc(100dvh - 86px);top:0;border-radius:0;border:0}.cheia #navegador,[data-menu=baixo].cheia #navegador{height:100dvh}
  .abanav{min-width:52px}.abanav:not(.on) a span:last-child,.abanav:not(.on) button{display:none}.ferramentas .botao{padding:8px 7px}}
+
+#faixa{position:fixed;left:50%;top:16px;transform:translateX(-50%);width:min(420px,calc(100vw - 24px));padding:14px 18px;z-index:12;display:grid;gap:8px}
+#faixa .barra.viva{margin:2px 0}
+:is([data-efeitos=normal],[data-efeitos=completo]) #faixa{animation:descer .35s cubic-bezier(.2,.8,.3,1)}
+@keyframes descer{from{opacity:0;transform:translate(-50%,-24px)}}
+#abertos{scrollbar-width:none}
+@media(min-width:781px) and (max-height:760px){#menu{padding-top:14px}.marca{padding-bottom:12px}#secoes a{padding:7px 12px}#abertos{margin-top:10px}#abertos a{padding:5px 10px}.pe{padding:10px 12px;margin-bottom:8px}.pe small{display:none}}
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/app.js" <<'FIM_MVOS_ARQUIVO'
 "use strict";
@@ -3267,6 +3281,27 @@ async function atualizarPainel(){
  if(fim){real=100;dizer("Pronto");for(let i=0;i<60&&mostra<100;i++)await new Promise(r=>setTimeout(r,50));mem.por("atualizou","1");await new Promise(r=>setTimeout(r,500));clearInterval(anda);return location.reload()}
  clearInterval(anda);atualizando=false;await atualizar().catch(()=>{});pintarAtual();avisar(erro||"A atualização não terminou, então a versão antiga continua funcionando.")}
 
+/* vigia: mostra a barra quando o painel se atualiza sozinho e troca a pagina antiga pela nova */
+let versaoPagina="",vigiando=false,semServidor=0;
+async function vigiar(){
+ if(vigiando||atualizando||document.hidden||!sessao||$("painel").hidden)return;vigiando=true;let acompanhando=false,mostra=0;
+ try{for(;;){let p=null;
+  try{const x=await fetch("/api/progresso",{headers:{"X-Liquid":sessao||""}});if(x.ok)p=await x.json()}catch{}
+  if(atualizando)break;
+  if(p&&p.versao!==versaoPagina){if(acompanhando){faixaBarra("Pronto",100);await new Promise(r=>setTimeout(r,700))}paginaNova(p.versao);break}
+  if(p?.ativo){acompanhando=true;mostra=Math.max(mostra,p.pct);faixaBarra(p.etapa,mostra);semServidor=0}
+  else if(acompanhando&&!p&&++semServidor<60)faixaBarra("Reiniciando o painel",mostra);
+  else{if(acompanhando){$("faixa").hidden=true;if(p?.erro)avisar(p.erro)}break}
+  await new Promise(r=>setTimeout(r,700))}}finally{vigiando=false}}
+function faixaBarra(etapa,pct){const c=$("faixa");if(!$("fxPct"))c.replaceChildren(el("div.linha",{},el("b",{},"Atualizando o MV OS"),el("span",{id:"fxPct"})),el("div.barra.viva",{role:"progressbar","aria-label":"Atualização"},el("i",{id:"fxBarra",style:{transition:"width .6s"}})),el("small",{id:"fxEtapa"}));
+ c.hidden=false;$("fxPct").textContent=Math.round(pct)+"%";$("fxBarra").style.width=pct+"%";$("fxEtapa").textContent=etapa}
+function paginaNova(v){
+ // nao recarrega por cima do que a pessoa esta fazendo
+ const ocupada=janelas.length||caixa.open||fila.some(t=>t.st==="indo"||t.st==="espera")||["INPUT","TEXTAREA"].includes(document.activeElement?.tagName)&&document.activeElement.value;
+ if(!ocupada){mem.por("atualizou","1");return location.reload()}
+ $("faixa").replaceChildren(el("b",{},`O MV OS ${v} já está instalado`),el("p",{},"Recarrega a página pra usar a versão nova."),el("div",{},el("button.botao.forte",{onclick:()=>location.reload()},"Recarregar")));$("faixa").hidden=false}
+setInterval(vigiar,4000);document.addEventListener("visibilitychange",vigiar);
+
 /* ciclo */
 function pintarPe(){const u=membro()?E.cota.usado:E.disco.usado,t=membro()?E.cota.limite:E.disco.total;
  if(!$("peNome"))$("maquina").replaceChildren(el("div.pe",{},el("div.linha",{},el("span",{},"Espaço"),el("span",{id:"pePct"})),el("div.barra",{},el("i",{id:"peBarra"})),el("small",{id:"peLivre"})),el("p",{id:"peNome"}));
@@ -3276,7 +3311,7 @@ function pintar(){if(!E||$("painel").hidden)return;pintarPe();pintarTarefa();if(
 function chegou(e){const troca=!E||E.conta!==e.conta;E=e;if(troca)montarMenu();const v=JSON.stringify(e.visual),mexendo=document.activeElement?.type==="range";if(!mexendo&&(v!==JSON.stringify(V)||e.papel.split("&")[0]!==papelUrl.split("&")[0]))aplicar(e.visual,e.papel)}
 async function atualizar(){chegou(await api("estado"));pintar()}
 function telaLogin(){fecharTodas();cheia(false);clearInterval(relogio);sessao=null;mem.por("sessao",null);if(caixa.open)fechar();$("painel").hidden=true;$("login").hidden=false;E=null;($("usuario").value?$("senha"):$("usuario")).focus()}
-async function comecar(){chegou(await api("estado"));$("login").hidden=true;$("painel").hidden=false;await mostrar();if(mem.ler("atualizou")){mem.por("atualizou",null);avisar("MV OS atualizado pra versão "+E.versao+".")}let falhou=0;clearInterval(relogio);
+async function comecar(){chegou(await api("estado"));versaoPagina||=E.versao;$("login").hidden=true;$("painel").hidden=false;await mostrar();pintar();if(mem.ler("atualizou")){mem.por("atualizou",null);avisar("MV OS atualizado pra versão "+E.versao+".")}let falhou=0;clearInterval(relogio);
  relogio=setInterval(()=>{if(document.hidden||atualizando||!(["inicio","apps","ajustes"].includes(vista)||E?.tarefa))return;atualizar().then(()=>falhou=0,()=>{if(++falhou===3&&!$("painel").hidden)avisar("Sem conexão com o servidor. Tentando de novo…")})},3000)}
 if(!V.nome)V={nome:"MV OS"};
 $("fLogin").onsubmit=async ev=>{ev.preventDefault();$("erroLogin").textContent="";

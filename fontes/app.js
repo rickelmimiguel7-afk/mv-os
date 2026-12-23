@@ -490,6 +490,27 @@ async function atualizarPainel(){
  if(fim){real=100;dizer("Pronto");for(let i=0;i<60&&mostra<100;i++)await new Promise(r=>setTimeout(r,50));mem.por("atualizou","1");await new Promise(r=>setTimeout(r,500));clearInterval(anda);return location.reload()}
  clearInterval(anda);atualizando=false;await atualizar().catch(()=>{});pintarAtual();avisar(erro||"A atualização não terminou, então a versão antiga continua funcionando.")}
 
+/* vigia: mostra a barra quando o painel se atualiza sozinho e troca a pagina antiga pela nova */
+let versaoPagina="",vigiando=false,semServidor=0;
+async function vigiar(){
+ if(vigiando||atualizando||document.hidden||!sessao||$("painel").hidden)return;vigiando=true;let acompanhando=false,mostra=0;
+ try{for(;;){let p=null;
+  try{const x=await fetch("/api/progresso",{headers:{"X-Liquid":sessao||""}});if(x.ok)p=await x.json()}catch{}
+  if(atualizando)break;
+  if(p&&p.versao!==versaoPagina){if(acompanhando){faixaBarra("Pronto",100);await new Promise(r=>setTimeout(r,700))}paginaNova(p.versao);break}
+  if(p?.ativo){acompanhando=true;mostra=Math.max(mostra,p.pct);faixaBarra(p.etapa,mostra);semServidor=0}
+  else if(acompanhando&&!p&&++semServidor<60)faixaBarra("Reiniciando o painel",mostra);
+  else{if(acompanhando){$("faixa").hidden=true;if(p?.erro)avisar(p.erro)}break}
+  await new Promise(r=>setTimeout(r,700))}}finally{vigiando=false}}
+function faixaBarra(etapa,pct){const c=$("faixa");if(!$("fxPct"))c.replaceChildren(el("div.linha",{},el("b",{},"Atualizando o MV OS"),el("span",{id:"fxPct"})),el("div.barra.viva",{role:"progressbar","aria-label":"Atualização"},el("i",{id:"fxBarra",style:{transition:"width .6s"}})),el("small",{id:"fxEtapa"}));
+ c.hidden=false;$("fxPct").textContent=Math.round(pct)+"%";$("fxBarra").style.width=pct+"%";$("fxEtapa").textContent=etapa}
+function paginaNova(v){
+ // nao recarrega por cima do que a pessoa esta fazendo
+ const ocupada=janelas.length||caixa.open||fila.some(t=>t.st==="indo"||t.st==="espera")||["INPUT","TEXTAREA"].includes(document.activeElement?.tagName)&&document.activeElement.value;
+ if(!ocupada){mem.por("atualizou","1");return location.reload()}
+ $("faixa").replaceChildren(el("b",{},`O MV OS ${v} já está instalado`),el("p",{},"Recarrega a página pra usar a versão nova."),el("div",{},el("button.botao.forte",{onclick:()=>location.reload()},"Recarregar")));$("faixa").hidden=false}
+setInterval(vigiar,4000);document.addEventListener("visibilitychange",vigiar);
+
 /* ciclo */
 function pintarPe(){const u=membro()?E.cota.usado:E.disco.usado,t=membro()?E.cota.limite:E.disco.total;
  if(!$("peNome"))$("maquina").replaceChildren(el("div.pe",{},el("div.linha",{},el("span",{},"Espaço"),el("span",{id:"pePct"})),el("div.barra",{},el("i",{id:"peBarra"})),el("small",{id:"peLivre"})),el("p",{id:"peNome"}));
@@ -499,7 +520,7 @@ function pintar(){if(!E||$("painel").hidden)return;pintarPe();pintarTarefa();if(
 function chegou(e){const troca=!E||E.conta!==e.conta;E=e;if(troca)montarMenu();const v=JSON.stringify(e.visual),mexendo=document.activeElement?.type==="range";if(!mexendo&&(v!==JSON.stringify(V)||e.papel.split("&")[0]!==papelUrl.split("&")[0]))aplicar(e.visual,e.papel)}
 async function atualizar(){chegou(await api("estado"));pintar()}
 function telaLogin(){fecharTodas();cheia(false);clearInterval(relogio);sessao=null;mem.por("sessao",null);if(caixa.open)fechar();$("painel").hidden=true;$("login").hidden=false;E=null;($("usuario").value?$("senha"):$("usuario")).focus()}
-async function comecar(){chegou(await api("estado"));$("login").hidden=true;$("painel").hidden=false;await mostrar();if(mem.ler("atualizou")){mem.por("atualizou",null);avisar("MV OS atualizado pra versão "+E.versao+".")}let falhou=0;clearInterval(relogio);
+async function comecar(){chegou(await api("estado"));versaoPagina||=E.versao;$("login").hidden=true;$("painel").hidden=false;await mostrar();pintar();if(mem.ler("atualizou")){mem.por("atualizou",null);avisar("MV OS atualizado pra versão "+E.versao+".")}let falhou=0;clearInterval(relogio);
  relogio=setInterval(()=>{if(document.hidden||atualizando||!(["inicio","apps","ajustes"].includes(vista)||E?.tarefa))return;atualizar().then(()=>falhou=0,()=>{if(++falhou===3&&!$("painel").hidden)avisar("Sem conexão com o servidor. Tentando de novo…")})},3000)}
 if(!V.nome)V={nome:"MV OS"};
 $("fLogin").onsubmit=async ev=>{ev.preventDefault();$("erroLogin").textContent="";

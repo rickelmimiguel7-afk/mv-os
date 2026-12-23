@@ -265,7 +265,7 @@ dialog[open],dialog[open]::backdrop,#envios{animation:surgir .18s ease-out}
 .quadros{columns:2 400px;column-gap:16px}.quadros>*{break-inside:avoid;margin-bottom:16px}
 .quadros .opcao{grid-template-columns:150px minmax(0,1fr)}
 .pilhaf{display:grid;gap:14px}
-.fatos{display:grid;grid-template-columns:auto 1fr;gap:0 20px;margin:0}.fatos>*{padding:10px 0;margin:0;border-top:1px solid rgb(var(--t)/.1)}.fatos dt{color:rgb(var(--t)/.8)}.fatos dd{text-align:right;overflow-wrap:anywhere}.fatos>:nth-child(-n+2){border-top:0;padding-top:0}
+.fatos{display:grid;grid-template-columns:auto 1fr;gap:0;margin:0}.fatos dt{padding-right:20px!important}.fatos>*{padding:10px 0;margin:0;border-top:1px solid rgb(var(--t)/.1)}.fatos dt{color:rgb(var(--t)/.8)}.fatos dd{text-align:right;overflow-wrap:anywhere}.fatos>:nth-child(-n+2){border-top:0;padding-top:0}
 .quadro>.caixinha{max-width:none}
 @media(min-width:1181px){.casa.dela>:is([data-b=recentes],[data-b=fotos]){grid-column:span 6}}
 @media(max-width:1180px){.casa>[data-b]{grid-column:span 12}.casa>:is([data-b=servicos],[data-b=espaco],[data-b=backup]){grid-column:span 6}.medidores{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -300,3 +300,10 @@ dialog[open],dialog[open]::backdrop,#envios{animation:surgir .18s ease-out}
 [data-menu=baixo] #abertos{display:none}
 @media(max-width:780px){#abertos{display:none}.navegando #painel{padding:0}#navegador,[data-menu=baixo] #navegador{height:calc(100dvh - 86px);top:0;border-radius:0;border:0}.cheia #navegador,[data-menu=baixo].cheia #navegador{height:100dvh}
  .abanav{min-width:52px}.abanav:not(.on) a span:last-child,.abanav:not(.on) button{display:none}.ferramentas .botao{padding:8px 7px}}
+
+#faixa{position:fixed;left:50%;top:16px;transform:translateX(-50%);width:min(420px,calc(100vw - 24px));padding:14px 18px;z-index:12;display:grid;gap:8px}
+#faixa .barra.viva{margin:2px 0}
+:is([data-efeitos=normal],[data-efeitos=completo]) #faixa{animation:descer .35s cubic-bezier(.2,.8,.3,1)}
+@keyframes descer{from{opacity:0;transform:translate(-50%,-24px)}}
+#abertos{scrollbar-width:none}
+@media(min-width:781px) and (max-height:760px){#menu{padding-top:14px}.marca{padding-bottom:12px}#secoes a{padding:7px 12px}#abertos{margin-top:10px}#abertos a{padding:5px 10px}.pe{padding:10px 12px;margin-bottom:8px}.pe small{display:none}}

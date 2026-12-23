@@ -7,8 +7,9 @@ cd "$(dirname "$0")"
 cat <<'TOPO'
 #!/usr/bin/env bash
 # MV OS @V@ - painel para Ubuntu Server
-# Novidade: Navegador próprio: o Crafty, o Nextcloud e os apps abrem dentro do MV OS
-# Novidade: Vários apps abertos ao mesmo tempo, com abas, tela cheia e atalho no menu
+# Novidade: A barra de atualização aparece em qualquer tela, mesmo quando ele se atualiza sozinho
+# Novidade: A página se recarrega sozinha quando chega uma versão nova
+# Novidade: Menu do lado mais compacto em telas baixas
 #
 #   Instalar:      sudo bash instalar-mv-os.sh
 #   Atualizar pela rede:  sudo bash instalar-mv-os.sh --repo SEU-USUARIO/mv-os

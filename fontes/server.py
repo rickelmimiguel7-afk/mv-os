@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import janela
 
-VERSAO = "1.3.0"
+VERSAO = "1.3.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
@@ -946,7 +946,7 @@ def estado_dono():
 
 # Tudo que um membro pode usar. O que nao esta aqui e so do dono.
 LIVRES = {"/api/" + r for r in ("estado inicio arquivos lixeira enviar papel pasta renomear mover excluir compartilhar buscar fotos texto "
-                                "compactar extrair tarefa visual senha sair abrir").split()}
+                                "compactar extrair tarefa visual senha sair abrir progresso").split()}
 
 
 class Painel(BaseHTTPRequestHandler):
@@ -1048,7 +1048,12 @@ class Painel(BaseHTTPRequestHandler):
         if rota == "/api/texto":
             return self.enviar(ler_texto(q.get("p")))
         if rota == "/api/progresso":
-            return self.enviar((ler("/run/mvos-atualizacao.json") or "{}").encode())
+            try:
+                p = json.loads(ler("/run/mvos-atualizacao.json") or "{}")
+            except ValueError:
+                p = {}
+            p["ativo"] = bool(p) and p["pct"] < 100 and not p.get("erro") and time.time() - p.get("quando", 0) < 240
+            return self.enviar({**p, "versao": VERSAO})
         if rota == "/api/monitor":
             return self.enviar({"passado": list(medidor.passado), "processos": processos()})
         if rota == "/api/contas":
