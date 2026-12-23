@@ -1,3 +1,6 @@
-Esta janela: depois de cada atualização, você vê aqui o que mudou
-O painel procura versão nova a cada 30 minutos, em vez de 6 horas
-O rodapé do menu não fica mais vazio ao recarregar com um app aberto
+No iPhone, os títulos não ficam mais embaixo do relógio
+Feito pra celular: menu com cinco botões grandes, e as janelas sobem de baixo como nos apps
+Arquivos: toca nos três pontinhos pra ver as opções, ou segura o dedo pra escolher vários
+Fotos: passa o dedo pro lado pra trocar, e o botão Enviar abre direto a sua galeria
+Os apps abertos usam a tela toda do celular
+A tela não dá mais zoom sozinha quando você vai digitar
