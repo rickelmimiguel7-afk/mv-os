@@ -16,11 +16,17 @@
 <body>
 <main id="login" hidden>
   <form class="vidro" id="fLogin">
-    <h1 id="tituloLogin">MV OS</h1>
-    <label>Usuário<input id="usuario" autocomplete="username" autocapitalize="none" placeholder="Vazio se você for o dono"></label>
-    <label>Senha<input type="password" id="senha" autocomplete="current-password" required></label>
+    <span class="canto"></span><span class="canto dir"></span>
+    <p id="tituloLogin">MV OS</p>
+    <div id="cara"><button type="button" id="fotoLogin"></button></div>
+    <h1 id="nomeLogin">Entrar</h1>
+    <span id="cargo" hidden></span>
+    <p id="festaLogin" hidden></p>
+    <label id="rotUsuario">Usuário<input id="usuario" autocomplete="username" autocapitalize="none" placeholder="Vazio se você for o dono"></label>
+    <label id="rotSenha">Senha<input type="password" id="senha" autocomplete="current-password"></label>
     <p class="erro" id="erroLogin" role="alert"></p>
-    <button class="botao forte">Entrar</button>
+    <button class="botao forte" id="bEntrar">Entrar</button>
+    <button type="button" class="botao leve" id="outraConta" hidden></button>
   </form>
 </main>
 <div id="painel" hidden>
@@ -41,6 +47,7 @@
 <input type="file" id="escolherFotos" accept="image/*,video/*" multiple hidden>
 <input type="file" id="escolherPasta" webkitdirectory hidden>
 <input type="file" id="escolherPapel" accept="image/*" hidden>
+<input type="file" id="escolherAvatar" accept="image/*" hidden>
 <script src="enfeites.js"></script>
 <script src="app.js"></script>
 </body>

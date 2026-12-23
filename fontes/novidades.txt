@@ -1,2 +1,3 @@
-A neve do Natal agora assenta direito nos painéis: acompanha os cantos redondos, afina nas pontas e escorre um pouco na borda
-Os blocos de Processador, Memória, Disco e Rede também ganharam neve
+Tela de entrada com o seu perfil: aparece sua foto e seu nome, e é só apertar Entrar, sem digitar a senha de novo
+A tela de entrada também se veste pro Natal e pras outras festas
+Coloque sua foto na própria tela de entrada ou em Ajustes, na parte da tela inicial

@@ -7,13 +7,13 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import janela
 
-VERSAO = "1.6.1"
+VERSAO = "1.7.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
 SESSOES = os.path.join(DADOS, "sessoes2.json")  # {chave: [validade, conta]}
 PORTA = int(os.environ.get("LIQUID_PORTA", "8090"))
-DURACAO = 7 * 24 * 3600
+DURACAO = 30 * 24 * 3600  # renovada a cada dia de uso, entao so vence num aparelho parado
 trava = threading.Lock()
 sessoes, falhas = {}, {}
 
@@ -346,6 +346,14 @@ copia = Backup()
 
 def papel():
     return os.path.join(DADOS, "papel" + ("-" + usuario() if usuario() else ""))
+
+
+def avatar():
+    return os.path.join(DADOS, "avatar" + ("-" + usuario() if usuario() else ""))
+
+
+def link_avatar():
+    return f"/avatar?v={int(os.path.getmtime(avatar()) * 1000)}&b={bilhete('//avatar')}" if os.path.exists(avatar()) else ""
 
 
 def gaveta(cfg):
@@ -966,7 +974,7 @@ def estado_membro():
     m, (usado, lim) = cfg["membros"][usuario()], cota()
     return {"versao": VERSAO, "host": socket.gethostname(), "conta": m["nome"], "visual": visual(), "tarefa": tarefas.lista.get(usuario()),
             "papel": f"/papel?v={int(os.path.getmtime(papel()))}&b={bilhete('//papel')}" if os.path.exists(papel()) else "",
-            "cota": {"usado": usado, "limite": lim}, "links": cfg.get("apps", []), "apps": [a for a in apps.ver() if a["estado"] == "running"],
+            "avatar": link_avatar(), "cota": {"usado": usado, "limite": lim}, "links": cfg.get("apps", []), "apps": [a for a in apps.ver() if a["estado"] == "running"],
             "novidades": NOVIDADES, "servicos": [], "jobs": {}, "avisos": []}
 
 
@@ -986,14 +994,14 @@ def estado_dono():
         "rede": {"baixa": medidor.baixa, "sobe": medidor.sobe}, "ligado": float(ler("/proc/uptime", "0").split()[0]),
         "servicos": [{"id": k, "nome": s["nome"], "ok": porta_aberta(s["porta"]), "reinicia": s["reinicia"]} for k, s in SERVICOS.items()],
         "novidades": NOVIDADES, "nucleos": os.cpu_count(), "conta": "", "tarefa": tarefas.lista.get(""), "links": ler_config().get("apps", []), "apps": apps.ver(), "docker": apps.erro, "jobs": apps.jobs,
-        "atualizacao": atualizacao.ver(), "visual": visual(),
+        "atualizacao": atualizacao.ver(), "visual": visual(), "avatar": link_avatar(),
         "papel": f"/papel?v={int(os.path.getmtime(papel()))}&b={bilhete('//papel')}" if os.path.exists(papel()) else "",
     }
 
 
 # Tudo que um membro pode usar. O que nao esta aqui e so do dono.
 LIVRES = {"/api/" + r for r in ("estado inicio arquivos lixeira enviar papel pasta renomear mover excluir compartilhar buscar fotos texto "
-                                "compactar extrair tarefa visual senha sair abrir progresso").split()}
+                                "compactar extrair tarefa visual senha sair abrir progresso avatar").split()}
 
 
 class Painel(BaseHTTPRequestHandler):
@@ -1032,6 +1040,12 @@ class Painel(BaseHTTPRequestHandler):
             fim, uid = sessoes.get(chave_sessao(self.headers.get("X-Liquid", "")), (0, ""))
         if fim < time.time() or (uid and uid not in ler_config().get("membros", {})):
             raise Erro("login", 401)
+        if fim < time.time() + DURACAO - 86400:
+            with trava:
+                s = sessoes.get(chave_sessao(self.headers.get("X-Liquid", "")))
+                if s:  # pode ter saido neste meio tempo
+                    s[0] = time.time() + DURACAO
+                    guardar_sessoes()
         ctx.uid = uid
         if uid and rota not in LIVRES:
             raise Erro("Só o dono do servidor pode fazer isso.", 403)
@@ -1071,6 +1085,11 @@ class Painel(BaseHTTPRequestHandler):
                 dados = f.read()
             self.cabecalhos(200, "image/jpeg", len(dados), [("Cache-Control", "private, max-age=86400")])
             return self.wfile.write(dados)
+        if rota == "/avatar":
+            if not bilhete_ok("//avatar", q) or not os.path.exists(avatar()):
+                raise Erro("Não encontrado", 404)
+            with open(avatar(), "rb") as f:
+                return self.enviar(f.read(), tipo="image/jpeg")
         if rota == "/mini":
             rel = q.get("p", "")
             if not bilhete_ok(rel, q):
@@ -1187,6 +1206,17 @@ class Painel(BaseHTTPRequestHandler):
                 f.write(dados)
             os.replace(papel() + ".tmp", papel())
             return self.enviar(self.salvar_visual({"fundo": "papel"}))
+        if rota == "/api/avatar":
+            n = self.headers.get("Content-Length", "")
+            if not n.isdigit() or int(n) > 1_000_000:
+                raise Erro("Essa imagem é grande demais.", 413)
+            dados = self.rfile.read(int(n))
+            if not dados.startswith(b"\xff\xd8\xff"):
+                raise Erro("Essa imagem não abriu. Tenta uma foto JPG ou PNG.")
+            with open(avatar() + ".tmp", "wb") as f:
+                f.write(dados)
+            os.replace(avatar() + ".tmp", avatar())
+            return self.enviar({"avatar": link_avatar()})
         if rota != "/api/enviar":
             raise Erro("Não encontrado", 404)
         pasta, nome = caminho(q.get("p")), nome_ok(q.get("nome"))
@@ -1242,7 +1272,7 @@ class Painel(BaseHTTPRequestHandler):
             raise Erro("Pedido inválido.")
         if rota == "/api/entrar":
             return self.entrar(d)
-        acao = {"/api/sair": self.sair, "/api/senha": self.senha, "/api/atualizar": self.atualizar, "/api/visual": self.salvar_visual, "/api/backup": self.backup,
+        acao = {"/api/sair": self.sair, "/api/avatar": self.tirar_avatar, "/api/senha": self.senha, "/api/atualizar": self.atualizar, "/api/visual": self.salvar_visual, "/api/backup": self.backup,
                 "/api/rede": self.rede, "/api/energia": self.energia, "/api/compartilhar": self.compartilhar,
                 "/api/contas": self.contas, "/api/texto": gravar_texto, "/api/extrair": lambda d: extrair(d.get("p")),
                 "/api/compactar": lambda d: compactar(self.lista_de(d), d.get("pasta")), "/api/baixar-link": lambda d: baixar_link(d.get("url"), d.get("p")),
@@ -1303,6 +1333,8 @@ class Painel(BaseHTTPRequestHandler):
                 raise Erro("Essa conta não existe mais.", 404)
             if acao == "apagar":
                 del ms[i]
+                if os.path.exists(os.path.join(DADOS, "avatar-" + i)):
+                    os.remove(os.path.join(DADOS, "avatar-" + i))
             elif acao in ("criar", "editar"):
                 ms[i]["cota"] = cota_gb
                 if senha:
@@ -1358,6 +1390,10 @@ class Painel(BaseHTTPRequestHandler):
         with trava:
             sessoes.pop(chave_sessao(self.headers.get("X-Liquid", "")), None)
             guardar_sessoes()
+
+    def tirar_avatar(self, d):
+        if os.path.exists(avatar()):
+            os.remove(avatar())
 
     def senha(self, d):
         nova = str(d.get("nova", ""))

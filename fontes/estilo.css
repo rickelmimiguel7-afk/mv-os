@@ -481,3 +481,28 @@ button,a,label,input,select{touch-action:manipulation;-webkit-tap-highlight-colo
 [data-epoca=natal] :is(.medidor,.app .icone){position:relative;overflow:visible}
 [data-epoca=natal] .medidor>.faisca{border-radius:0 0 var(--raio) var(--raio);overflow:hidden}
 [data-epoca=natal] .medidores{row-gap:22px}
+
+/* entrada com perfil */
+#login form{position:relative;justify-items:stretch;text-align:center}#login label{text-align:left}
+#tituloLogin{color:rgb(var(--t)/.75);font-size:.95rem}
+#nomeLogin{font-size:1.9rem;line-height:1.15;overflow-wrap:anywhere}
+#cargo{justify-self:center;margin-top:-8px;padding:2px 12px;border-radius:99px;background:rgb(var(--t)/.14);font-size:.82rem;font-weight:600}
+#festaLogin{color:var(--luz);font-weight:600}[data-modo=claro] #festaLogin{color:#9c2410}
+#cara{position:relative;width:160px;height:160px;justify-self:center;display:grid;place-items:center}
+#fotoLogin{position:relative;width:112px;height:112px;padding:0;border:3px solid rgb(var(--t)/.85);border-radius:50%;overflow:hidden;background:var(--a);color:rgb(var(--t))}
+#fotoLogin:disabled{opacity:1}#fotoLogin img,#meuRetrato img{display:block;width:100%;height:100%;object-fit:cover}
+#fotoLogin span{font-size:2.3rem;font-weight:600}
+#fotoLogin small{position:absolute;inset:auto 0 0;padding:3px 0 7px;background:#000a;color:#fff;font-size:.72rem}
+.coroa{position:absolute;inset:0;width:160px;height:160px;pointer-events:none;overflow:visible}
+.gorro{position:absolute;top:-19px;left:18px;width:84px;height:70px;transform:rotate(-20deg);transform-origin:50% 100%;pointer-events:none;filter:drop-shadow(0 3px 3px #0006)}
+#login .canto{position:absolute;top:0;left:26px;width:0;height:0}#login .canto.dir{left:auto;right:26px}
+#login .canto>.emcima{bottom:0;left:0;right:auto;height:64px}#login .canto.dir>.emcima{left:auto;right:0}
+[data-epoca] #login{padding-top:calc(120px + var(--topo,0px));padding-bottom:max(60px,7vw)}
+body:has(#painel[hidden]) #cena{bottom:0}
+.minhaFoto{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#meuRetrato{width:56px;height:56px;border-radius:50%;overflow:hidden;display:grid;place-items:center;background:var(--a);font-weight:600}
+:is([data-efeitos=normal],[data-efeitos=completo]) #fLogin{animation:chegar .6s cubic-bezier(.2,.8,.3,1) both}
+:is([data-efeitos=normal],[data-efeitos=completo]) .gorro{animation:gorro 2.600s ease-in-out infinite alternate}
+@keyframes chegar{from{opacity:0;transform:translateY(26px)}}@keyframes gorro{from{transform:rotate(-23deg)}to{transform:rotate(-15deg)}}
+#erroLogin:empty{display:none}
+@media(max-height:700px){[data-epoca] #login{padding-top:104px;padding-bottom:24px}#login form{gap:11px;padding:20px 26px}#cara{width:132px;height:132px}#fotoLogin{width:92px;height:92px}.coroa{width:132px;height:132px}.gorro{width:70px;height:58px;top:-14px}}
