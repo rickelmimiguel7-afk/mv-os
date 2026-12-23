@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# MV OS 1.1.0 - painel para Ubuntu Server
-# Novidade: Barra de progresso com porcentagem nas atualizações
-# Novidade: Animações e efeitos que se adaptam à velocidade de cada aparelho
-# Novidade: Opção de escolher ou desligar os efeitos em Ajustes, na aba Aparência
+# MV OS 1.2.0 - painel para Ubuntu Server
+# Novidade: Tela inicial nova, com desempenho ao vivo, arquivos recentes, fotos, espaço e backup
+# Novidade: Arquivos em lista ou em grade, com miniatura das fotos
+# Novidade: Ajustes, loja e monitor reorganizados, usando a tela toda
 #
 #   Instalar:      sudo bash instalar-mv-os.sh
 #   Atualizar pela rede:  sudo bash instalar-mv-os.sh --repo SEU-USUARIO/mv-os
@@ -86,7 +86,7 @@ import base64, collections, getpass, hashlib, hmac, http.client, json, mimetypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-VERSAO = "1.1.0"
+VERSAO = "1.2.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
@@ -107,7 +107,7 @@ AJUDANTE = ["sudo", "-n", BASE + "/ajudante.py"]
 CHAVE = secrets.token_bytes(32)  # trocada pela chave salva quando o painel liga
 COR = re.compile(r"#[0-9a-f]{6}")
 VISUAL = {"nome": "MV OS", "modo": "escuro", "fundo": "mare", "cores": ["#0e5d66", "#7d3b30", "#0a3a50"], "destaque": "#ffd3a0", "vidro": 50, "escurecer": 30,
-          "cantos": 22, "icones": "m", "menu": "lado", "fonte": "padrao", "relogio": "grande", "saudacao": "", "blocos": ["relogio", "sistema", "apps", "servicos"], "ordem": [], "ocultos": []}
+          "cantos": 22, "icones": "m", "menu": "lado", "fonte": "padrao", "relogio": "grande", "saudacao": "", "blocos": ["relogio", "sistema", "apps", "servicos", "recentes", "espaco", "fotos", "backup"], "painel": 2, "ordem": [], "ocultos": []}
 OPCOES = {"modo": ("escuro", "claro"), "fundo": ("mare", "brasa", "mata", "noite", "cores", "papel"), "icones": ("p", "m", "g"), "menu": ("lado", "baixo"),
           "fonte": ("padrao", "redonda", "serifa", "mono"), "relogio": ("grande", "pequeno")}
 SERVICOS = {
@@ -389,7 +389,12 @@ def gaveta(cfg):
 
 
 def visual():
-    return {**VISUAL, **gaveta(ler_config()).get("visual", {})}
+    salvo = gaveta(ler_config()).get("visual", {})
+    v = {**VISUAL, **salvo}
+    if salvo and salvo.get("painel") != 2:  # quem veio da 1.1 ganha os blocos novos da tela inicial
+        v["blocos"] = [*v["blocos"], "recentes", "espaco", "fotos", "backup"]
+        v["painel"] = 2
+    return v
 
 
 def validar_visual(d):
@@ -405,6 +410,8 @@ def validar_visual(d):
             v[k] = x
         elif k in ("vidro", "escurecer", "cantos") and isinstance(x, int) and 0 <= x <= {"vidro": 100, "escurecer": 90, "cantos": 32}[k]:
             v[k] = x
+        elif k == "painel" and x == 2:
+            v[k] = 2
         elif k == "blocos" and isinstance(x, list) and len(set(map(str, x))) == len(x) and set(map(str, x)) <= set(VISUAL["blocos"]):
             v[k] = x
         elif k in ("ordem", "ocultos") and isinstance(x, list) and len(x) <= 100 and all(re.fullmatch(r"[A-Za-z0-9-]{1,45}", str(i)) for i in x):
@@ -421,9 +428,9 @@ class Tamanhos:
     """Calcula em segundo plano, porque medir o disco inteiro demora."""
     dados, rodando, quando = None, False, 0
 
-    def ver(self, forcar=False):
+    def ver(self, forcar=False, idade=900):
         with trava:
-            velho = time.monotonic() - self.quando > 900 or not self.quando
+            velho = time.monotonic() - self.quando > idade or not self.quando
             if (velho or forcar) and not self.rodando:
                 self.rodando = True
                 threading.Thread(target=self._medir, daemon=True).start()
@@ -665,6 +672,42 @@ def fotos():
                     continue
     l.sort(reverse=True)
     return {"total": len(l), "itens": [ficha(c) for _, c in l[:3000]]}
+
+
+inicios = {}  # cache curto da tela inicial de cada conta
+
+
+def inicio():
+    quando, l = inicios.get(usuario(), (0, []))
+    if time.monotonic() - quando > 30 or not quando:
+        l = []
+        for d, _, ns in andar():
+            for n in ns:
+                try:
+                    st = os.lstat(os.path.join(d, n))
+                    l.append((st.st_mtime, st.st_ctime, os.path.join(d, n)))
+                except OSError:
+                    continue
+        # recentes pela hora em que chegaram aqui, fotos pela data em que foram tiradas
+        rec = [c for _, _, c in sorted(l, key=lambda x: -x[1])[:7]]
+        fts = [c for _, _, c in sorted(l, reverse=True) if EXT.get(c.rsplit(".", 1)[-1].lower()) == "Fotos" and not c.lower().endswith(".svg")][:10]
+        l = [rec, fts]
+        inicios[usuario()] = time.monotonic(), l
+
+    def fichas(cs):
+        r = []
+        for c in cs:
+            try:
+                r.append(ficha(c))
+            except OSError:
+                continue
+        return r
+    r = {"recentes": fichas(l[0]), "fotos": fichas(l[1])}
+    if not usuario():
+        t = tamanhos.ver(idade=6 * 3600)
+        d = shutil.disk_usage("/")
+        r |= {"passado": list(medidor.passado)[-60:], "backup": copia.info, "espaco": {**t, "total": d.total, "usado": d.total - d.free, "livre": d.free}}
+    return r
 
 
 vez_mini = threading.Semaphore(1)  # uma miniatura por vez, pra nao pesar no processador
@@ -981,7 +1024,7 @@ def estado_dono():
 
 
 # Tudo que um membro pode usar. O que nao esta aqui e so do dono.
-LIVRES = {"/api/" + r for r in ("estado arquivos lixeira enviar papel pasta renomear mover excluir compartilhar buscar fotos texto "
+LIVRES = {"/api/" + r for r in ("estado inicio arquivos lixeira enviar papel pasta renomear mover excluir compartilhar buscar fotos texto "
                                 "compactar extrair tarefa visual senha sair").split()}
 
 
@@ -1075,6 +1118,8 @@ class Painel(BaseHTTPRequestHandler):
             return self.enviar(listar(q.get("p")))
         if rota == "/api/buscar":
             return self.enviar(buscar(q.get("q")))
+        if rota == "/api/inicio":
+            return self.enviar(inicio())
         if rota == "/api/fotos":
             return self.enviar(fotos())
         if rota == "/api/texto":
@@ -1201,6 +1246,7 @@ class Painel(BaseHTTPRequestHandler):
                     os.utime(tmp, (int(quando), int(quando)))
                 os.rename(tmp, final)
             cotas.pop(usuario(), None)
+            inicios.pop(usuario(), None)
         finally:
             ocupados.discard(tmp)
             if os.path.exists(tmp):
@@ -2166,7 +2212,7 @@ svg{display:block;flex:none}
 .vidro{background:linear-gradient(150deg,rgb(var(--t)/calc(.05 + var(--vidro)*.2)),rgb(var(--t)/calc(.03 + var(--vidro)*.07)) 60%,rgb(var(--t)/calc(.04 + var(--vidro)*.11)));border:1px solid rgb(var(--t)/0.17);border-radius:var(--raio);box-shadow:inset 0 1px 0 rgb(var(--t)/0.25),0 16px 36px -20px #000a}
 #menu,#login .vidro{-webkit-backdrop-filter:blur(20px) saturate(1.4);backdrop-filter:blur(20px) saturate(1.4)}
 .solido{background:var(--solido);border:1px solid rgb(var(--t)/0.2);border-radius:20px;box-shadow:0 20px 50px -12px #000c}
-#painel{display:grid;grid-template-columns:224px minmax(0,1fr);gap:clamp(20px,3vw,40px);max-width:1360px;margin:auto;padding:18px clamp(18px,3vw,36px) 18px 18px}
+#painel{display:grid;grid-template-columns:224px minmax(0,1fr);gap:clamp(20px,3vw,40px);max-width:1680px;margin:auto;padding:18px clamp(18px,3vw,36px) 18px 18px}
 #menu{position:sticky;top:18px;height:calc(100dvh - 36px);padding:20px 12px 16px;display:flex;flex-direction:column}
 .marca{display:flex;align-items:center;gap:10px;font-size:1.08rem;padding:0 10px 22px}.marca svg{width:26px}.marca b{font-weight:600}
 #secoes{display:grid;gap:4px}
@@ -2176,7 +2222,7 @@ svg{display:block;flex:none}
 #secoes svg,.botao svg{width:20px;height:20px}
 #secoes a.novo svg{color:var(--luz);filter:drop-shadow(0 0 5px var(--luz))}
 #secoes a.novo::after{content:"";width:9px;height:9px;border-radius:50%;background:var(--luz);margin-left:auto}
-#maquina{margin-top:auto;padding:0 12px;font-size:.87rem;color:rgb(var(--t)/0.8);overflow-wrap:anywhere}
+#maquina{margin-top:auto;padding:0;font-size:.87rem;color:rgb(var(--t)/0.8);overflow-wrap:anywhere}
 #conteudo{padding:10px 0 90px;min-width:0}
 .topo{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:20px;min-height:42px}
 .topo>:first-child{margin-right:auto}
@@ -2226,12 +2272,11 @@ small,.miudos small{display:block;color:rgb(var(--t)/0.8);font-size:.87rem}
 .migalhas button{border:0;background:none;padding:5px 6px;border-radius:8px;color:rgb(var(--t)/0.87);overflow-wrap:anywhere;text-align:left}
 .migalhas button:hover{background:rgb(var(--t)/0.12)}.migalhas [aria-current]{color:inherit;font-weight:600}
 .tabela{padding:6px}
-.arq{display:grid;grid-template-columns:40px 30px minmax(0,1fr) 96px 104px;align-items:center;gap:8px;border-radius:12px;min-height:50px;padding-right:12px}
+.arq{display:grid;grid-template-columns:40px 40px minmax(0,1fr) 96px 104px;align-items:center;gap:8px;border-radius:12px;min-height:50px;padding-right:12px}
 .arq:hover{background:rgb(var(--t)/0.08)}.arq.sel{background:rgb(var(--t)/0.15)}
 .arq label{display:grid;place-items:center;height:48px}
 .arq .abre{border:0;background:none;text-align:left;padding:12px 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:8px}
 .arq .n{text-align:right;color:rgb(var(--t)/0.8);font-size:.9rem;font-variant-numeric:tabular-nums}
-.arq>svg{width:24px;height:24px;color:var(--luz)}
 .cab{min-height:38px;color:rgb(var(--t)/0.8);font-size:.88rem}.cab:hover{background:none}
 .selecao{position:sticky;top:12px;z-index:3;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px 8px 16px;margin-bottom:12px}
 .selecao>span{margin-right:auto}
@@ -2274,7 +2319,7 @@ pre{background:rgb(var(--f)/0.4);border-radius:12px;padding:14px;max-height:56dv
  #secoes a{flex-direction:column;gap:3px;padding:8px 2px;font-size:.7rem;text-align:center}
  #secoes a{position:relative}#secoes a.novo::after{position:absolute;top:7px;right:22%}
  #conteudo{padding-bottom:110px}#envios,#aviso{bottom:94px}#envios{right:16px}
- .arq{grid-template-columns:38px 28px minmax(0,1fr) 76px}.arq .d{display:none}
+ .arq{grid-template-columns:36px 38px minmax(0,1fr) 76px}.arq .d{display:none}
  .item{flex-wrap:wrap}.item>.nome{flex:1 1 150px}
 }
 
@@ -2282,11 +2327,10 @@ pre{background:rgb(var(--f)/0.4);border-radius:12px;padding:14px;max-height:56dv
 /* fundo com foto: vidro fosco de verdade nos blocos da tela inicial */
 [data-fundo=papel] .vidro{-webkit-backdrop-filter:blur(calc(4px + var(--vidro)*26px));backdrop-filter:blur(calc(4px + var(--vidro)*26px));background-color:rgb(var(--f)/.28)}
 [data-modo=claro] .icone:not([style]){color:rgb(var(--t))}
-.relogio.pequeno .hora{font-size:2.2rem;font-weight:400}.relogio{margin-bottom:22px}.relogio .data{margin-bottom:0}
-.inicio.uma{grid-template-columns:minmax(0,1fr)}.inicio.uma .bloco{max-width:560px}
+
 .coluna>*+section{margin-top:32px}.coluna h2{margin-top:0}
 .setas{display:flex;justify-content:center;gap:4px;margin-top:6px}.setas button{border:1px solid rgb(var(--t)/.25);background:rgb(var(--t)/.12);border-radius:8px;min-width:34px;height:32px;padding:0 6px}
-.opcoes{display:grid;gap:20px;max-width:640px}
+.opcoes{display:grid;gap:20px}
 .opcao{display:grid;grid-template-columns:170px minmax(0,1fr);gap:8px 18px;align-items:center}
 .opcao>.temas{gap:6px}.temas .botao{border-radius:10px}
 input[type=color]{width:48px;height:40px;padding:3px;cursor:pointer}input[type=range]{padding:0;accent-color:var(--luz);border:0;background:none}
@@ -2305,10 +2349,10 @@ select{font:inherit;color:inherit;background:var(--solido);border:1px solid rgb(
 [data-modo=claro] #secoes a.novo svg{color:inherit;filter:none}[data-modo=claro] #secoes a.novo::after{background:#b4531a}
 [data-modo=claro] .barra{background:rgb(var(--t)/.14)}[data-modo=claro] input:not([type=range]),[data-modo=claro] textarea{background:rgb(255 255 255/.6)}
 
-.busca{max-width:260px}
+.busca{max-width:220px}
 .alerta{padding:14px 18px;margin-bottom:12px;background:color-mix(in srgb,#c9573f 38%,var(--solido));border:1px solid rgb(var(--t)/.3);border-radius:16px}
 #tarefa{margin-bottom:16px;padding:14px 18px}
-.fotos{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:6px}
+.fotos{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:8px}
 .fotos button{position:relative;aspect-ratio:1;border:0;padding:0;background:rgb(var(--t)/.1);border-radius:10px;overflow:hidden;display:grid;place-items:center}
 .fotos img{width:100%;height:100%;object-fit:cover;display:block}.fotos svg{width:34px;height:34px}.fotos span{position:absolute;inset:auto 0 0;padding:14px 8px 6px;font-size:.78rem;color:#fff;background:linear-gradient(transparent,#000a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .editor{min-height:52dvh;font:14px/1.55 ui-monospace,"Cascadia Code",Consolas,monospace;resize:vertical;tab-size:4}
@@ -2347,6 +2391,73 @@ dialog[open],dialog[open]::backdrop,#envios{animation:surgir .18s ease-out}
 :is([data-efeitos=leve],[data-efeitos=desligado])[data-fundo=papel] .vidro{background-color:color-mix(in srgb,var(--solido) 84%,transparent)}
 [data-efeitos=leve] .app a:hover .icone,[data-efeitos=leve] .app button:hover .icone{transform:none}
 [data-efeitos=desligado] *,[data-efeitos=desligado] *::before,[data-efeitos=desligado] *::after,[data-efeitos=desligado] ::backdrop{animation:none!important;transition:none!important}
+
+/* tela inicial em quadros */
+.casa{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px;grid-auto-flow:row dense}
+.casa>*{grid-column:span 12}
+.casa>[data-b=apps],.casa>[data-b=recentes],.casa>[data-b=fotos]{grid-column:span 8}
+.casa>[data-b=servicos],.casa>[data-b=espaco],.casa>[data-b=backup]{grid-column:span 4}
+.quadro{padding:20px 22px 22px;min-width:0}
+.quadro>header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;min-height:26px}
+.quadro h2{margin:0;font-size:1.05rem}
+.vai{display:inline-flex;align-items:center;gap:4px;color:rgb(var(--t)/.86);text-decoration:none;border:0;background:none;padding:6px 8px;margin:-6px -8px;border-radius:8px;font-size:.92rem}
+.vai:hover{background:rgb(var(--t)/.12)}.vai svg{width:16px;height:16px}
+.heroi{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;flex-wrap:wrap;padding:6px 4px 14px}
+.heroi .hora{font-size:5.4rem;margin:4px 0 6px -.04em}.heroi.pequeno .hora{font-size:2.6rem;font-weight:400}.heroi .data{margin:0}
+.saud{font-size:1.2rem}
+.resumo{display:grid;gap:14px;justify-items:end}
+.estado{display:flex;align-items:center;gap:10px}.estado::before{content:"";width:10px;height:10px;border-radius:50%;background:#8df0b0;flex:none}.estado.ruim::before{background:#ff8f7a}
+[data-modo=claro] :is(.estado::before,.ponto.ok){background:#23935a}
+.atalhos{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.medidores{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.medidor{padding:18px 20px 0;overflow:hidden;display:grid;align-content:start;min-height:158px}
+.medidor header{display:flex;align-items:center;gap:8px;color:rgb(var(--t)/.86)}.medidor header svg{width:18px;height:18px}
+.medidor>b{font-size:2rem;font-weight:400;letter-spacing:-.03em;line-height:1.25;margin-top:6px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.medidor small{font-variant-numeric:tabular-nums}
+.faisca{height:44px;margin:12px -20px 0}.faisca svg{width:100%;height:100%}
+.medidor .barra{height:10px;margin:26px 0 20px}
+.quadro .item{padding:10px 0;min-height:58px}.quadro .item .botao{min-height:36px;padding:6px 12px}
+.rec{display:flex;align-items:center;gap:14px;width:calc(100% + 16px);margin:0 -8px;padding:8px;border:0;background:none;border-radius:12px;text-align:left}
+.rec:hover{background:rgb(var(--t)/.1)}.rec .nome{margin-right:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rec small{overflow:hidden;text-overflow:ellipsis}.rec .n{color:rgb(var(--t)/.8);font-size:.9rem;white-space:nowrap}
+.lad{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;color:#fff;flex:none;overflow:hidden}.lad svg{width:21px;height:21px}.lad img{width:100%;height:100%;object-fit:cover}
+.lad.g{width:100%;height:auto;aspect-ratio:4/3;border-radius:12px}.lad.g svg{width:38px;height:38px}
+.tira{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.tira button{aspect-ratio:1;border:0;padding:0;border-radius:12px;overflow:hidden;background:rgb(var(--t)/.1);display:grid;place-items:center}.tira img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .3s}.tira svg{width:30px}
+:is([data-efeitos=normal],[data-efeitos=completo]) :is(.tira,.fotos) button:hover img{transform:scale(1.05)}
+.fotos img{transition:transform .3s}
+.convite{display:grid;justify-items:center;align-content:center;gap:14px;text-align:center;padding:18px 12px;color:rgb(var(--t)/.88)}.convite>svg{width:40px;height:40px;color:var(--luz)}.convite p{max-width:42ch}
+.convite.alto{padding:72px 24px}[data-modo=claro] .convite>svg{color:inherit}
+.pilha.fina{height:14px;border-radius:7px}.legenda.uma{grid-template-columns:1fr;gap:9px;margin-top:16px}
+.quadro .grande{font-size:2rem;margin:-4px 0 0}
+#copia{display:grid;gap:14px;justify-items:start}#copia .convite{justify-self:stretch}
+.selo{display:flex;gap:14px;align-items:center}.selo svg{width:42px;height:42px;color:#8df0b0}.selo.ruim svg{color:#ff8f7a}[data-modo=claro] .selo svg{color:#23935a}[data-modo=claro] .selo.ruim svg{color:#b43a22}
+/* menu */
+.pe{padding:14px;border-radius:14px;background:rgb(var(--t)/.08);margin-bottom:12px}.pe small{margin-top:7px}#peNome{padding:0 12px}
+/* arquivos */
+.par2{display:flex}.par2 .botao{padding:8px 11px}.par2 .botao:first-child{border-radius:12px 0 0 12px}.par2 .botao:last-child{border-radius:0 12px 12px 0;border-left:0}.par2 [aria-pressed=true]{background:rgb(var(--t)/.28)}
+.grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:14px}
+.arq.cartao{display:block;position:relative;padding:10px;border-radius:var(--raio);background:rgb(var(--t)/.08);border:1px solid rgb(var(--t)/.12)}
+.arq.cartao:hover{background:rgb(var(--t)/.14)}.arq.cartao.sel{background:rgb(var(--t)/.24);border-color:var(--luz)}
+.arq.cartao label{position:absolute;top:14px;left:14px;z-index:1;width:36px;height:36px;border-radius:10px;background:#0007}
+.arq.cartao .abre{display:block;width:100%;padding:0;white-space:normal}.arq.cartao .nome{display:block;margin-top:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rodape{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px;color:rgb(var(--t)/.8);font-size:.92rem}
+/* apps e ajustes */
+.topo.meio{margin:32px 0 16px}.topo.meio h2{margin:0 auto 0 0}
+.lista.duas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));column-gap:36px}.lista.duas .item{border-top:0;border-bottom:1px solid rgb(var(--t)/.1)}
+.quadros{columns:2 400px;column-gap:16px}.quadros>*{break-inside:avoid;margin-bottom:16px}
+.quadros .opcao{grid-template-columns:150px minmax(0,1fr)}
+.pilhaf{display:grid;gap:14px}
+.fatos{display:grid;grid-template-columns:auto 1fr;gap:0 20px;margin:0}.fatos>*{padding:10px 0;margin:0;border-top:1px solid rgb(var(--t)/.1)}.fatos dt{color:rgb(var(--t)/.8)}.fatos dd{text-align:right;overflow-wrap:anywhere}.fatos>:nth-child(-n+2){border-top:0;padding-top:0}
+.quadro>.caixinha{max-width:none}
+@media(min-width:1181px){.casa.dela>:is([data-b=recentes],[data-b=fotos]){grid-column:span 6}}
+@media(max-width:1180px){.casa>[data-b]{grid-column:span 12}.casa>:is([data-b=servicos],[data-b=espaco],[data-b=backup]){grid-column:span 6}.medidores{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:780px){.casa{gap:12px}.casa>:is([data-b=servicos],[data-b=espaco],[data-b=backup]){grid-column:span 12}.medidores{gap:10px}.medidor{padding:14px 14px 0;min-height:140px}.medidor>b{font-size:1.5rem}.faisca{margin:10px -14px 0}
+ .heroi{padding-bottom:6px;gap:18px}.heroi .hora{font-size:4.4rem}.resumo,.atalhos{justify-items:start;justify-content:flex-start}.quadro{padding:16px}.tira button:nth-child(n+7){display:none}.tira{grid-template-columns:repeat(3,1fr)}
+ .quadros .opcao{grid-template-columns:1fr}.grade{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
+.pontos{padding-left:20px;display:grid;gap:12px}.pontos li::marker{color:var(--luz)}
+.lad{font-weight:600}
+[data-modo=claro] .faisca{filter:brightness(.55) saturate(1.8)}
+[data-modo=claro] .ponto:not(.ok),[data-modo=claro] .estado.ruim::before{background:#c2452c}
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/app.js" <<'FIM_MVOS_ARQUIVO'
 "use strict";
@@ -2365,6 +2476,7 @@ const D={
  cubo:'<path d="m12 3 8 4.500v9L12 21l-8-4.500v-9ZM4 7.500l8 4.500 8-4.500M12 12v9"/>',nuvem:'<path d="M7 18.500a4.500 4.500 0 0 1-.500-9A6 6 0 0 1 18 9.500a4.500 4.500 0 0 1-.500 9Z"/>',
  livro:'<path d="M12 6.500C10 5 7 4.500 4 5v13c3-.500 6 0 8 1.500 2-1.500 5-2 8-1.500V5c-3-.500-6 0-8 1.500ZM12 6.500v13"/>',jornal:'<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M7.500 9h5v4h-5ZM15 9h2M15 13h2M7.500 16h9.500"/>',
  fone:'<path d="M4.500 14v-2a7.500 7.500 0 0 1 15 0v2"/><rect x="3.500" y="13.500" width="4" height="6" rx="1.500"/><rect x="16.500" y="13.500" width="4" height="6" rx="1.500"/>',ramo:'<circle cx="7" cy="6" r="2"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="8" r="2"/><path d="M7 8v8M17 10c0 4-6 3-9.500 6.500"/>',
+ seta:'<path d="m9 6 6 6-6 6"/>',escudo:'<path d="M12 3.500 19 6v5.500c0 4.500-3 7.500-7 9-4-1.500-7-4.500-7-9V6ZM9 12l2.200 2.200L15.500 10"/>',cpu:'<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3.500V7M14 3.500V7M10 17v3.500M14 17v3.500M3.500 10H7M3.500 14H7M17 10h3.500M17 14h3.500"/>',ram:'<rect x="3.500" y="7.500" width="17" height="9" rx="1.500"/><path d="M7.500 10.500v3M12 10.500v3M16.500 10.500v3M6 16.500V19M12 16.500V19M18 16.500V19"/>',rede:'<path d="M8 19V6M4.500 9.500 8 6l3.500 3.500M16 5v13M12.500 14.500 16 18l3.500-3.500"/>',relogio:'<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>',pessoa:'<circle cx="12" cy="8.500" r="3.500"/><path d="M5 19.500c.500-3.500 3.500-5 7-5s6.500 1.500 7 5"/>',energia:'<path d="M12 4v8M7.500 6.800a7.500 7.500 0 1 0 9 0"/>',pincel:'<path d="M12 3.500a8.500 8.500 0 1 0 0 17c1.500 0 2-1 1.500-2-.700-1.500.200-2.700 1.800-2.700H17a3.500 3.500 0 0 0 3.500-3.500c0-5-4-8.800-8.500-8.800ZM8 11h.01M11 7.500h.01M15.500 8.500h.01"/>',grade:'<rect x="4" y="4" width="7" height="7" rx="1.500"/><rect x="13" y="4" width="7" height="7" rx="1.500"/><rect x="4" y="13" width="7" height="7" rx="1.500"/><rect x="13" y="13" width="7" height="7" rx="1.500"/>',lista:'<path d="M8.500 6.500H20M8.500 12H20M8.500 17.500H20M4.500 6.500h.01M4.500 12h.01M4.500 17.500h.01"/>',
  lapis:'<path d="m5 19 1-4L16 5l3 3L9 18ZM14 7l3 3"/>',chave:'<path d="M14.500 6.500a4 4 0 0 0-5 5L4 17l3 3 5.500-5.500a4 4 0 0 0 5-5L15 12l-3-3Z"/>',pulso:'<path d="M3 12h4l2.500-6 4.500 12 2.500-6H21"/>'};
 D.filme=D["Vídeos"];D.nota=D["Músicas"];D.papel=D.Documentos;D.Pasta=D.pasta;
 function ic(n){const t=document.createElement("template");t.innerHTML=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${D[n]||D.cubo}</svg>`;return t.content.firstChild}
@@ -2448,18 +2560,33 @@ const FIXOS=[{nome:"Crafty",url:`https://${location.hostname}:8443/panel/dashboa
 const icone=(a,p)=>el("div.icone"+(p?".p":""),{style:a.cor?{background:a.cor}:{}},a.icone?ic(a.icone):a.simbolo||[...a.nome][0].toUpperCase());
 const chaveApp=a=>a.id?(a.url?"l-":"a-")+a.id:"f-"+a.nome.toLowerCase();
 let chaveInicio="";
+let casa=null,vivo=[],casaQuando=0;
+const bloco=(titulo,acao,...f)=>el("section.vidro.quadro",{},el("header",{},el("h2",{},titulo),acao),...f);
+const ir=(txt,h)=>el("a.vai",{href:h},txt,ic("seta"));
+const TINTA={Pasta:"#c98a3a",Fotos:"#3f8a6a","Vídeos":"#b04f43","Músicas":"#8a559c",Documentos:"#3f74ad",Outros:"#65757d"};
+const ladrilho=(i,g)=>el("span.lad"+(g?".g":""),{style:{background:TINTA[i.tipo]||TINTA.Outros}},i.tipo==="Fotos"&&!/\.svg$/i.test(i.nome)?el("img",{src:mini(i),alt:"",loading:"lazy",decoding:"async",onerror:e=>e.target.replaceWith(ic("Fotos"))}):ic(i.tipo));
+const haQuanto=s=>{const d=Date.now()/1000-s;return d<90?"agora":d<3600?`há ${Math.round(d/60)} min`:d<86400?`há ${Math.round(d/3600)} h`:d<7*86400?`há ${plural(Math.round(d/86400),"dia","dias")}`:data(s)};
+const BLOCOS={relogio:"Relógio e resumo",sistema:"Desempenho",apps:"Seus apps",servicos:"Serviços",recentes:"Arquivos recentes",espaco:"Espaço em disco",fotos:"Últimas fotos",backup:"Backup"};
+const DO_MEMBRO=["relogio","apps","recentes","espaco","fotos"];
+function faisca(id){return el("div.faisca",{id,"aria-hidden":"true"})}
+function desenharFaisca(id,v,teto){const c=$(id);if(!c||v.length<2)return;const mx=teto||Math.max(20480,...v),W=200,A=44,p=v.map((x,i)=>(W*i/(v.length-1)).toFixed(1)+","+(A-3-(A-6)*Math.min(1,x/mx)).toFixed(1)).join(" ");
+ const t=document.createElement("template");t.innerHTML=`<svg viewBox="0 0 ${W} ${A}" preserveAspectRatio="none"><polygon points="0,${A} ${p} ${W},${A}" fill="var(--luz)" opacity=".16"/><polyline points="${p}" fill="none" stroke="var(--luz)" stroke-width="1.600" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;c.replaceChildren(t.content.firstChild)}
 function verInicio(){
- const m=(id,n)=>el("div.medida",{},el("div.linha",{},el("span",{},n),el("span",{id:"t"+id})),el("div.barra",{},el("i",{id:"b"+id})));
- const q=(id,n)=>el("div",{},el("small",{},n),el("span",{id}));
- const B={relogio:()=>el("section.relogio"+(V.relogio==="pequeno"?".pequeno":""),{},V.saudacao&&el("p",{style:{fontSize:"1.15rem",marginBottom:"8px"}},V.saudacao),el("div.hora",{id:"hora"}),el("p.data",{id:"data"})),
-  sistema:()=>el("section",{"aria-label":"Sistema"},el("div.vidro.bloco",{},m("Cpu","Processador"),m("Ram","Memória"),m("Disco","Disco"),el("div.miudos",{},q("baixa","Baixando"),q("sobe","Enviando"),q("ligado","Ligado há"),q("temp","Temperatura")))),
-  apps:()=>el("section",{},el("div.topo",{},el("h2",{style:{margin:"0 auto 0 0"}},"Seus apps"),el("button.botao",{id:"editar",onclick:()=>{editando=!editando;pintar()}},"Organizar")),el("div.apps",{id:"apps"})),
-  servicos:()=>el("section",{},el("h2",{},"Serviços"),el("div.vidro.lista",{id:"servicos"}))};
- const blocos=membro()?V.blocos.filter(b=>b==="relogio"||b==="apps"):V.blocos;
- const esq=blocos.filter(b=>b==="relogio"||b==="sistema"),dir=blocos.filter(b=>b==="apps"||b==="servicos");
- chaveInicio=JSON.stringify([V.blocos,V.relogio,V.saudacao]);chaves={};
- pagina(el("div",{id:"alertas"}),el("div.inicio"+(esq.length&&dir.length?"":".uma"),{},[esq,dir].filter(l=>l.length).map(l=>el("div.coluna",{},l.map(b=>B[b]())))),membro()&&E.cota.limite>0&&el("div.vidro.bloco",{style:{maxWidth:"460px",marginTop:"28px"}},el("div.linha",{},el("span",{},"Seu espaço"),el("span",{},`${tam(E.cota.usado)} de ${tam(E.cota.limite)}`)),el("div.barra",{},el("i",{style:{width:Math.min(100,100*E.cota.usado/E.cota.limite)+"%"}}))),!blocos.length&&el("div.vidro.vazio",{},"Você escondeu todos os blocos. Liga de novo em Ajustes, na aba Aparência."));
- pintar()}
+ const medida=(id,n,i)=>el("div.vidro.medidor",{},el("header",{},ic(i),n),el("b",{id:"v"+id},"…"),el("small",{id:"s"+id}),id==="Disco"?el("div.barra",{},el("i",{id:"bDisco"})):faisca("f"+id));
+ const B={relogio:()=>el("section.heroi"+(V.relogio==="pequeno"?".pequeno":""),{},el("div",{},el("p.saud",{id:"saud"}),el("div.hora",{id:"hora"}),el("p.data",{id:"data"})),
+   el("div.resumo",{},el("p.estado",{id:"resumo",role:"status"}),el("div.atalhos",{},el("button.botao.forte",{onclick:()=>{P="";$("escolher").click()}},ic("enviar"),"Enviar arquivos"),el("a.botao",{href:"#arquivos"},ic("pasta"),"Meus arquivos"),!membro()&&el("a.botao",{href:"#apps"},ic("loja"),"Instalar app")))),
+  sistema:()=>el("section.medidores",{"aria-label":"Desempenho"},medida("Cpu","Processador","cpu"),medida("Ram","Memória","ram"),medida("Disco","Disco","disco"),medida("Rede","Rede","rede")),
+  apps:()=>bloco("Seus apps",el("button.vai",{id:"editar",onclick:()=>{editando=!editando;pintar()}},"Organizar"),el("div.apps",{id:"apps"})),
+  servicos:()=>bloco("Serviços",el("span.sub",{id:"noar"}),el("div",{id:"servicos"})),
+  recentes:()=>bloco("Arquivos recentes",ir("Ver todos","#arquivos"),el("div",{id:"recentes"})),
+  espaco:()=>bloco(membro()?"Seu espaço":"Espaço em disco",!membro()&&el("a.vai",{href:"#monitor",onclick:()=>abaM="espaco"},"Detalhes",ic("seta")),el("div",{id:"espaco"})),
+  fotos:()=>bloco("Últimas fotos",ir("Ver galeria","#fotos"),el("div",{id:"ultimas"})),
+  backup:()=>bloco("Backup",el("a.vai",{href:"#ajustes",onclick:()=>aba="backup"},"Configurar",ic("seta")),el("div",{id:"copia"}))};
+ const blocos=V.blocos.filter(b=>B[b]&&(!membro()||DO_MEMBRO.includes(b)));
+ chaveInicio=JSON.stringify([V.blocos,V.relogio]);chaves={};
+ pagina(el("div",{id:"alertas"}),el("div.casa"+(membro()?".dela":""),{id:"casa"},blocos.map(b=>{const x=B[b]();x.dataset.b=b;return x})),!blocos.length&&el("div.vidro.vazio",{},"Você escondeu todos os blocos. Liga de novo em Ajustes, na aba Aparência."));
+ pintar();carregarCasa()}
+async function carregarCasa(){casaQuando=Date.now();try{const c=await api("inicio");casa=c;if(c.passado&&vivo.length<5)vivo=c.passado.map(p=>p.slice(1));if(vista==="inicio")pintar()}catch{}}
 function listaApps(){
  const l=[...FIXOS.filter(a=>!membro()||a.nome==="Nextcloud").map(a=>({...a,ir:a.url})),...E.apps.map(a=>({...a,ir:a.estado==="running"?endereco(a.porta):"#apps",off:a.estado!=="running"})),...E.links.map(a=>({...a,ir:a.url,link:true}))].map(a=>({...a,k:chaveApp(a)}));
  const o=k=>{const i=V.ordem.indexOf(k);return i<0?999:i};return l.sort((x,y)=>o(x.k)-o(y.k))}
@@ -2467,13 +2594,35 @@ async function salvarVisual(d,refazer=true){const r=await tentar(()=>api("visual
 async function andar(k,passo){const ks=listaApps().map(a=>a.k),vis=ks.filter(x=>!V.ocultos.includes(x)||editando),i=vis.indexOf(k),j=i+passo;if(j<0||j>=vis.length)return;
  [vis[i],vis[j]]=[vis[j],vis[i]];await salvarVisual({ordem:vis});document.querySelector(`[data-app="${k}"] .setas button:nth-child(${passo<0?1:3})`)?.focus()}
 function pintarInicio(){
- if(chaveInicio!==JSON.stringify([V.blocos,V.relogio,V.saudacao]))return verInicio();
+ if(chaveInicio!==JSON.stringify([V.blocos,V.relogio]))return verInicio();
+ if(Date.now()-casaQuando>60000)carregarCasa();
  redesenhar("alertas",E.avisos,()=>E.avisos.map(a=>el("div.alerta",{role:"status"},a)));
- const e=E,barra=(id,p,t)=>{$("t"+id).textContent=t;$("b"+id).style.width=Math.min(100,p)+"%";$("b"+id).parentNode.classList.toggle("alta",p>90)};
- if($("hora")){const n=new Date(),d=n.toLocaleDateString("pt-BR",{weekday:"long",day:"numeric",month:"long"});
-  $("hora").textContent=n.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});$("data").textContent=d[0].toUpperCase()+d.slice(1)}
- if($("bCpu")){barra("Cpu",e.cpu,Math.round(e.cpu)+"%");barra("Ram",100*e.ram.usado/e.ram.total,`${tam(e.ram.usado)} de ${tam(e.ram.total)}`);barra("Disco",100*e.disco.usado/e.disco.total,`${tam(e.disco.usado)} de ${tam(e.disco.total)}`);
-  $("baixa").textContent=tam(e.rede.baixa)+"/s";$("sobe").textContent=tam(e.rede.sobe)+"/s";$("ligado").textContent=tempo(e.ligado);$("temp").textContent=e.temp==null?"Sem sensor":e.temp+" °C"}
+ const e=E,por=(id,t)=>{if($(id)&&$(id).textContent!==t)$(id).textContent=t};
+ if($("hora")){const n=new Date(),h=n.getHours(),d=n.toLocaleDateString("pt-BR",{weekday:"long",day:"numeric",month:"long"});
+  por("hora",n.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}));por("data",d[0].toUpperCase()+d.slice(1));
+  por("saud",V.saudacao||(h<5?"Boa madrugada":h<12?"Bom dia":h<18?"Boa tarde":"Boa noite")+(e.conta?", "+e.conta:""));
+  const ruins=e.servicos.filter(s=>!s.ok&&!ocupado.has(s.id));$("resumo").classList.toggle("ruim",ruins.length>0||e.avisos.length>0);
+  por("resumo",membro()?"Conectado ao servidor da família":ruins.length?(ruins.length===1?`${ruins[0].nome} está parado`:`${ruins.length} serviços parados`):e.avisos.length?plural(e.avisos.length,"aviso pra olhar","avisos pra olhar"):`Tudo funcionando há ${tempo(e.ligado)}`)}
+ if($("vCpu")){const pr=100*e.ram.usado/e.ram.total,pd=100*e.disco.usado/e.disco.total;
+  vivo.push([e.cpu,pr,e.rede.baixa,e.rede.sobe]);if(vivo.length>90)vivo.shift();
+  por("vCpu",Math.round(e.cpu)+"%");por("sCpu",plural(e.nucleos,"núcleo","núcleos")+(e.temp==null?"":` · ${e.temp} °C`));
+  por("vRam",Math.round(pr)+"%");por("sRam",`${tam(e.ram.usado)} de ${tam(e.ram.total)}`);
+  por("vDisco",Math.round(pd)+"%");por("sDisco",tam(e.disco.total-e.disco.usado)+" livres");$("bDisco").style.width=pd+"%";$("bDisco").parentNode.classList.toggle("alta",pd>90);
+  por("vRede",tam(e.rede.baixa)+"/s");por("sRede","Enviando "+tam(e.rede.sobe)+"/s");
+  desenharFaisca("fCpu",vivo.map(x=>x[0]),100);desenharFaisca("fRam",vivo.map(x=>x[1]),100);desenharFaisca("fRede",vivo.map(x=>x[2]+x[3]))}
+ por("noar",`${e.servicos.filter(s=>s.ok).length} de ${e.servicos.length} no ar`);
+ if(casa){
+  redesenhar("recentes",casa.recentes.map(i=>[i.p,i.data]),()=>casa.recentes.length?casa.recentes.slice(0,5).map(i=>el("button.rec",{onclick:()=>ver(i)},ladrilho(i),el("span.nome",{},i.nome,el("small",{},i.p.split("/").slice(0,-1).join(" / ")||"Meus arquivos")),el("span.n",{},tam(i.t)))):
+   [el("div.convite",{},ic("enviar"),el("p",{},"Seus arquivos mais novos aparecem aqui."),el("button.botao",{onclick:()=>{P="";$("escolher").click()}},"Enviar o primeiro"))]);
+  redesenhar("ultimas",casa.fotos.map(i=>i.p),()=>casa.fotos.length?[el("div.tira",{},casa.fotos.map((i,k)=>el("button",{"aria-label":i.nome,onclick:()=>{album=casa.fotos;verFoto(k)}},el("img",{src:mini(i),alt:"",loading:"lazy",onerror:e=>e.target.replaceWith(ic("Fotos"))}))))]:
+   [el("div.convite",{},ic("Fotos"),el("p",{},"Envia fotos pra pasta Fotos e elas aparecem aqui."),el("a.botao",{href:"#arquivos/Fotos"},"Abrir pasta Fotos"))]);
+  if(membro())redesenhar("espaco",e.cota,()=>{const lim=e.cota.limite;return[el("p.grande",{},tam(e.cota.usado)),el("p.sub",{},lim?`usados de ${tam(lim)}`:"usados, sem limite"),lim>0&&el("div.barra",{},el("i",{style:{width:Math.min(100,100*e.cota.usado/lim)+"%"}}))]});
+  else{
+   redesenhar("espaco",[casa.espaco.dados,Math.round(casa.espaco.livre/1e8),casa.espaco.medindo],()=>{const p=partesDisco(casa.espaco),q=[...p].sort((x,y)=>y[1]-x[1]).slice(0,5);return[el("p.grande",{},tam(casa.espaco.livre)),el("p.sub",{style:{marginBottom:"14px"}},`livres de ${tam(casa.espaco.total)}`),
+    p.length?[el("div.pilha.fina",{},p.map(([k,b])=>el("i",{style:{width:100*b/casa.espaco.total+"%",background:CORES[k]}}))),el("div.legenda.uma",{},q.map(([k,b])=>el("div",{},el("i",{style:{background:CORES[k]}}),k,el("b",{},tam(b)))))]:el("p.sub",{},"Medindo o que ocupa espaço. Pode levar alguns minutos.")].flat()});
+   const b=casa.backup||{},st=b.estado||{},ok=b.config?.uuid;
+   redesenhar("copia",[ok,st,b.config],()=>ok?[el("div.selo"+(st.erro?".ruim":""),{},ic("escudo"),el("div",{},el("b",{},st.rodando?"Copiando agora":st.erro?"O último falhou":st.ultimo_ok?"Em dia":"Ainda sem cópia"),el("small",{},st.ultimo_ok?"Última cópia "+haQuanto(st.ultimo_ok):"Nenhuma cópia completa"))),el("p.sub",{},st.erro||`${b.config.nome}${b.config.auto?", todo dia às 4h":", só quando você pedir"}`),el("button.botao",{disabled:!!st.rodando,onclick:async()=>{if(await tentar(()=>api("backup",{acao:"iniciar"}),"Backup começou."))setTimeout(carregarCasa,1500)}},"Fazer backup agora")]:
+    [el("div.convite",{},ic("escudo"),el("p",{},"Sem backup, um defeito no SSD leva tudo embora. Liga um HD externo no servidor."),el("a.botao",{href:"#ajustes",onclick:()=>aba="backup"},"Configurar backup"))])}}
  if($("editar")){$("editar").textContent=editando?"Pronto":"Organizar"}
  $("apps")?.classList.toggle("org",editando);
  redesenhar("apps",[e.links,e.apps.map(a=>[a.id,a.estado,a.porta]),editando,V.ordem,V.ocultos],()=>[
@@ -2490,6 +2639,7 @@ function reiniciar(s){formulario(`Reiniciar o ${s.nome}?`,[el("p",{},s.id==="cra
  ocupado.add(s.id);pintar();api("servico",{id:s.id}).then(()=>avisar(`${s.nome} reiniciado. Pode levar um minutinho pra voltar.`),e=>avisar(e.message)).finally(()=>{ocupado.delete(s.id);atualizar()})})}
 
 /* arquivos */
+let modoArq=mem.ler("modoArq")==="grade"?"grade":"lista";
 let P="",itens=[],livre=0,sel=new Set();
 async function verArquivos(p){
  if(p===".lixeira")return verLixeira();
@@ -2498,19 +2648,21 @@ async function verArquivos(p){
 async function verBusca(q){
  const r=await api("buscar?q="+encodeURIComponent(q));P=".busca/"+q;itens=r.map(i=>({...i,fixa:true}));sel.clear();
  pagina(el("div.topo",{},el("h1",{},"Busca"),el("button.botao",{onclick:()=>irPara("")},"Voltar"),caixaBusca(q)),el("p.sub",{style:{marginBottom:"14px"}},r.length>=200?"Mostrando os primeiros 200":plural(r.length,"resultado","resultados")),
-  r.length?el("div.vidro.tabela",{},r.map(i=>el("div.arq",{},el("span"),ic(i.tipo),el("button.abre",{title:i.p,onclick:()=>i.pasta?irPara(i.p):ver(i)},i.nome,el("small",{},i.p.split("/").slice(0,-1).join(" / ")||"Meus arquivos")),el("span.n",{},i.pasta?"":tam(i.t)),el("span.n.d",{},data(i.data))))):el("div.vidro.vazio",{},"Nada com esse nome."))}
+  r.length?el("div.vidro.tabela",{},r.map(i=>el("div.arq",{},el("span"),ladrilho(i),el("button.abre",{title:i.p,onclick:()=>i.pasta?irPara(i.p):ver(i)},i.nome,el("small",{},i.p.split("/").slice(0,-1).join(" / ")||"Meus arquivos")),el("span.n",{},i.pasta?"":tam(i.t)),el("span.n.d",{},data(i.data))))):el("div.vidro.vazio",{},"Nada com esse nome."))}
 function caixaBusca(v=""){const i=el("input.busca",{type:"search",placeholder:"Buscar em tudo",value:v,"aria-label":"Buscar arquivos"});i.onkeydown=e=>{if(e.key==="Enter"&&i.value.trim())irPara(".busca/"+i.value.trim().replaceAll("/"," "))};return i}
 function migalhas(){const ps=P?P.split("/"):[];const f=[el("button",{onclick:()=>irPara(""),...(ps.length?{}:{"aria-current":"page"})},"Meus arquivos")];
  ps.forEach((n,i)=>f.push("/",el("button",{onclick:()=>irPara(ps.slice(0,i+1).join("/")),...(i===ps.length-1?{"aria-current":"page"}:{})},n)));return el("div.migalhas",{},f)}
+const caixinha=i=>el("label",{},el("input",{type:"checkbox","aria-label":"Selecionar "+i.nome,onchange:e=>{e.target.checked?sel.add(i.p):sel.delete(i.p);marcar()}}));
 function desenharArquivos(){
  const editaveis=itens.filter(i=>!i.fixa);
- pagina(el("div",{id:"tarefa",className:"vidro",hidden:true}),el("div.topo",{},migalhas(),caixaBusca(),el("button.botao.leve",{onclick:()=>irPara(".lixeira")},ic("lixo"),"Lixeira"),el("button.botao",{onclick:criar},ic("mais"),"Criar"),el("button.botao",{onclick:()=>$("escolherPasta").click()},ic("pasta"),"Enviar pasta"),el("button.botao.forte",{onclick:()=>$("escolher").click()},ic("enviar"),"Enviar")),
+ pagina(el("div",{id:"tarefa",className:"vidro",hidden:true}),el("div.topo",{},migalhas(),caixaBusca(),el("div.par2",{role:"group","aria-label":"Jeito de mostrar"},[["lista","Lista"],["grade","Grade"]].map(([k,n])=>el("button.botao",{"aria-pressed":modoArq===k,"aria-label":n,title:n,onclick:()=>{modoArq=k;mem.por("modoArq",k);desenharArquivos()}},ic(k)))),el("button.botao.leve",{onclick:()=>irPara(".lixeira")},ic("lixo"),"Lixeira"),el("button.botao",{onclick:criar},ic("mais"),"Adicionar"),el("button.botao.forte",{onclick:()=>$("escolher").click()},ic("enviar"),"Enviar")),
   el("div",{id:"barraSel"}),
-  itens.length?el("div.vidro.tabela",{},
+  itens.length&&modoArq==="grade"?el("div.grade",{},itens.map(i=>el("div.arq.cartao",{"data-p":i.p},!i.fixa&&caixinha(i),el("button.abre",{title:i.nome,onclick:()=>i.pasta?irPara(i.p):ver(i)},ladrilho(i,true),el("span.nome",{},i.nome),el("small",{},i.pasta?"Pasta":tam(i.t))))))
+  :itens.length?el("div.vidro.tabela",{},
    el("div.arq.cab",{},editaveis.length?el("label",{},el("input",{type:"checkbox",id:"todos","aria-label":"Selecionar tudo",onchange:e=>{sel=new Set(e.target.checked?editaveis.map(i=>i.p):[]);marcar()}})):el("span"),el("span"),el("span",{},"Nome"),el("span.n",{},"Tamanho"),el("span.n.d",{},"Alterado")),
-   itens.map(i=>el("div.arq",{"data-p":i.p},i.fixa?el("span"):el("label",{},el("input",{type:"checkbox","aria-label":"Selecionar "+i.nome,onchange:e=>{e.target.checked?sel.add(i.p):sel.delete(i.p);marcar()}})),ic(i.tipo),el("button.abre",{title:i.nome,onclick:()=>i.pasta?irPara(i.p):ver(i)},i.nome),el("span.n",{},i.pasta?"":tam(i.t)),el("span.n.d",{},data(i.data)))))
-  :el("div.vidro.vazio",{},el("p",{},"Essa pasta está vazia. Arrasta os arquivos pra cá ou toca em Enviar.")),
-  el("p.sub",{style:{marginTop:"14px"}},`${tam(livre)} livres pra enviar`));
+   itens.map(i=>el("div.arq",{"data-p":i.p},i.fixa?el("span"):caixinha(i),ladrilho(i),el("button.abre",{title:i.nome,onclick:()=>i.pasta?irPara(i.p):ver(i)},i.nome),el("span.n",{},i.pasta?"Pasta":tam(i.t)),el("span.n.d",{},data(i.data)))))
+  :el("div.vidro.convite.alto",{},ic("enviar"),el("p",{},"Essa pasta está vazia. Arrasta os arquivos pra cá ou escolhe no aparelho."),el("button.botao.forte",{onclick:()=>$("escolher").click()},"Enviar arquivos")),
+  el("div.rodape",{},el("span",{},[[itens.filter(i=>i.pasta).length,"pasta","pastas"],[itens.filter(i=>!i.pasta).length,"arquivo","arquivos"]].filter(x=>x[0]).map(x=>plural(...x)).concat(itens.some(i=>i.t)?tam(itens.reduce((a,i)=>a+i.t,0)):[]).join(" · ")),el("span",{},`${tam(livre)} livres pra enviar`)));
  marcar();chaves={};pintarTarefa()}
 function marcar(){
  document.querySelectorAll(".arq[data-p]").forEach(l=>{const s=sel.has(l.dataset.p);l.classList.toggle("sel",s);const c=l.querySelector("input");if(c)c.checked=s});
@@ -2549,14 +2701,14 @@ async function editar(i){const r=await tentar(()=>api("texto?p="+encodeURICompon
  const sair=()=>t.value===limpo||confirmaSaida?fechar():(confirmaSaida=true,avisar("Tem mudança sem salvar. Clica de novo em Fechar pra descartar."));let confirmaSaida=false;
  abrir(true,el("div.corpo",{},el("h2",{},i.nome),t,el("div.acoes",{},el("a.botao",{href:link(i),download:"",style:{marginRight:"auto"}},"Baixar"),el("button.botao",{onclick:sair},"Fechar"),el("button.botao.forte",{onclick:salvar},"Salvar"))));
  caixa.oncancel=e=>{if(t.isConnected&&t.value!==limpo){e.preventDefault();sair()}};t.focus()}
-function criar(){abrir(false,el("div.corpo",{},el("h2",{},"Criar nessa pasta"),el("div.escolha",{},el("button",{onclick:novaPasta},ic("pasta"),"Pasta"),el("button",{onclick:novoTexto},ic("Documentos"),"Arquivo de texto"),!membro()&&el("button",{onclick:porLink},ic("enviar"),"Baixar de um link pro servidor")),el("div.acoes",{},cancelar())))}
+function criar(){abrir(false,el("div.corpo",{},el("h2",{},"Adicionar nessa pasta"),el("div.escolha",{},el("button",{onclick:novaPasta},ic("pasta"),"Pasta"),el("button",{onclick:novoTexto},ic("Documentos"),"Arquivo de texto"),el("button",{onclick:()=>{fechar();$("escolherPasta").click()}},ic("enviar"),"Enviar uma pasta inteira"),!membro()&&el("button",{onclick:porLink},ic("enviar"),"Baixar de um link pro servidor")),el("div.acoes",{},cancelar())))}
 function novoTexto(){const n=campo("Nome do arquivo",{required:true,maxLength:120,value:"nota.txt"});formulario("Novo arquivo de texto",[n],"Criar",async()=>{let v=n.campo.value.trim();if(!v.includes("."))v+=".txt";await api("texto",{p:(P?P+"/":"")+v,texto:"",novo:true});await recarregar()})}
 function porLink(){const u=campo("Link do arquivo",{type:"url",required:true,placeholder:"https://"});formulario("Baixar de um link",[el("p.sub",{},"O servidor baixa sozinho, mesmo se você fechar essa página. Precisa ser o link direto do arquivo."),u],"Baixar",async()=>{await api("baixar-link",{url:u.campo.value,p:P});await atualizar()})}
 /* fotos */
 let album=[],quantas=0;
 async function verFotos(){const r=await api("fotos");album=r.itens;quantas=120;
- pagina(el("div.topo",{},el("h1",{},"Fotos"),el("button.botao",{onclick:()=>irPara("Fotos")},"Abrir pasta Fotos")),
-  album.length?el("div",{id:"album"}):el("div.vidro.vazio",{},el("p",{},"Nenhuma foto ainda. Envia suas fotos e vídeos em Arquivos, na pasta Fotos, e eles aparecem aqui por data.")),el("p.sub",{style:{marginTop:"16px"}},r.total?plural(r.total,"foto ou vídeo","fotos e vídeos")+(r.total>album.length?`, mostrando os ${album.length} mais novos`:""):""));
+ pagina(el("div.topo",{},el("div",{},el("h1",{},"Fotos"),el("p.sub",{},r.total?plural(r.total,"foto ou vídeo","fotos e vídeos"):"Suas fotos e vídeos, separados por mês")),el("button.botao",{onclick:()=>irPara("Fotos")},"Abrir pasta Fotos")),
+  album.length?el("div",{id:"album"}):el("div.vidro.convite.alto",{},ic("Fotos"),el("p",{},"Nenhuma foto ainda. Envia fotos e vídeos do celular ou do computador e eles aparecem aqui, separados por mês."),el("button.botao.forte",{onclick:()=>{P="Fotos";$("escolher").click()}},"Enviar fotos")),el("p.sub",{style:{marginTop:"16px"}},r.total>album.length?`Mostrando os ${album.length} mais novos`:""));
  if(album.length)desenharAlbum()}
 function desenharAlbum(){const c=$("album");c.replaceChildren();let mes="",g;
  album.slice(0,quantas).forEach((i,k)=>{const m=new Date(i.data*1000).toLocaleDateString("pt-BR",{month:"long",year:"numeric"});if(m!==mes){mes=m;c.append(el("h2",{},m[0].toUpperCase()+m.slice(1)),g=el("div.fotos"))}
@@ -2597,7 +2749,7 @@ async function proximo(){
   if(t.f.size>livre&&livre){t.st="erro";t.erro="Não cabe no servidor.";return ok()}
   x.send(t.f)});
  enviando=false;desenharEnvios();
- if(t.st==="ok"&&t.p===P&&vista==="arquivos"&&!sel.size&&!fila.some(x=>x.st==="espera"))tentar(recarregar);
+ if(t.st==="ok"&&!fila.some(x=>x.st==="espera")){if(vista==="arquivos"&&t.p===P&&!sel.size)tentar(recarregar);if(vista==="fotos"&&!caixa.open)tentar(verFotos);if(vista==="inicio")carregarCasa()}
  proximo()}
 function desenharEnvios(){
  const c=$("envios"),falta=fila.filter(t=>t.st==="espera"||t.st==="indo").length;c.hidden=!fila.length;if(!fila.length)return c.replaceChildren();
@@ -2617,14 +2769,16 @@ addEventListener("drop",e=>{if([...e.dataTransfer?.types||[]].includes("Files"))
 addEventListener("beforeunload",e=>{if(fila.some(t=>t.st==="indo"))e.preventDefault()});
 
 /* apps */
+let filtro="Todos";
 async function verApps(){
  catalogo??=await api("loja");
- pagina(el("div.topo",{},el("h1",{},"Apps"),el("button.botao",{onclick:outraImagem},ic("mais"),"Outra imagem Docker")),el("div",{id:"docker"}),el("div",{id:"instalados"}),el("h2",{},"Loja"),el("div.loja",{id:"loja"}));pintar()}
+ pagina(el("div.topo",{},el("div",{},el("h1",{},"Apps"),el("p.sub",{id:"contaApps"})),el("button.botao",{onclick:outraImagem},ic("mais"),"Outra imagem Docker")),el("div",{id:"docker"}),el("div",{id:"instalados"}),el("div.topo.meio",{},el("h2",{},"Loja"),el("div.temas",{id:"filtros"})),el("div.loja",{id:"loja"}));pintar()}
 function pintarApps(){
  redesenhar("docker",E.docker,()=>E.docker?[el("div.vidro.bloco",{style:{marginBottom:"18px"}},el("p.erro",{},E.docker))]:[]);
- const novo=E.jobs["x-novo"];
- redesenhar("instalados",[E.apps,E.jobs],()=>E.apps.length||novo?[el("h2",{style:{marginTop:"0"}},"Instalados"),el("div.vidro.lista",{},novo&&el("div.item",{},icone(novo,true),el("div.nome",{},novo.nome,andamento("x-novo",novo))),E.apps.map(a=>{const j=E.jobs[a.id],on=a.estado==="running";return el("div.item",{},icone(a,true),el("div.nome",{},a.nome,j?andamento(a.id,j):el("small",{},on?`Funcionando na porta ${a.porta}`:a.estado==="restarting"?"Com problema, tentando ligar de novo. Olha o registro.":"Parado")),!j&&el("div.acoes",{},on&&el("a.botao.forte",{href:endereco(a.porta),target:"_blank",rel:"noopener noreferrer"},"Abrir"),el("button.botao",{onclick:()=>gerenciar(a),"aria-label":"Gerenciar "+a.nome},"Gerenciar")))}))]:[]);
- redesenhar("loja",[E.apps.map(a=>a.id),E.jobs],()=>catalogo.map(a=>{const tem=E.apps.some(x=>x.id===a.id),j=E.jobs[a.id];return el("article.vidro.carta",{},el("div",{style:{display:"grid",gap:"12px"}},el("header",{},icone(a,true),el("div",{},el("b",{},a.nome),el("small",{},a.tipo))),el("p",{},a.desc),a.nota&&el("small",{},a.nota)),j&&!tem?andamento(a.id,j):el("button.botao"+(tem?"":".forte"),{disabled:tem,"aria-label":(tem?"Instalado: ":"Instalar ")+a.nome,onclick:()=>instalar(a)},tem?"Instalado":"Instalar"))}))}
+ const novo=E.jobs["x-novo"];$("contaApps").textContent=E.apps.length?`${plural(E.apps.length,"instalado","instalados")}, ${E.apps.filter(a=>a.estado==="running").length} funcionando`:"Nenhum instalado ainda. Escolhe um na loja.";
+ redesenhar("instalados",[E.apps,E.jobs],()=>E.apps.length||novo?[el("h2",{style:{marginTop:"0"}},"Instalados"),el("div.vidro.lista.duas",{},novo&&el("div.item",{},icone(novo,true),el("div.nome",{},novo.nome,andamento("x-novo",novo))),E.apps.map(a=>{const j=E.jobs[a.id],on=a.estado==="running";return el("div.item",{},icone(a,true),el("div.nome",{},a.nome,j?andamento(a.id,j):el("small",{},on?`Funcionando na porta ${a.porta}`:a.estado==="restarting"?"Com problema, tentando ligar de novo. Olha o registro.":"Parado")),!j&&el("div.acoes",{},on&&el("a.botao.forte",{href:endereco(a.porta),target:"_blank",rel:"noopener noreferrer"},"Abrir"),el("button.botao",{onclick:()=>gerenciar(a),"aria-label":"Gerenciar "+a.nome},"Gerenciar")))}))]:[]);
+ redesenhar("filtros",filtro,()=>["Todos",...new Set(catalogo.map(a=>a.tipo))].map(t=>el("button.botao",{"aria-pressed":filtro===t,onclick:()=>{filtro=t;pintar()}},t)));
+ redesenhar("loja",[E.apps.map(a=>a.id),E.jobs,filtro],()=>catalogo.filter(a=>filtro==="Todos"||a.tipo===filtro).map(a=>{const tem=E.apps.some(x=>x.id===a.id),j=E.jobs[a.id];return el("article.vidro.carta",{},el("div",{style:{display:"grid",gap:"12px"}},el("header",{},icone(a,true),el("div",{},el("b",{},a.nome),el("small",{},a.tipo))),el("p",{},a.desc),a.nota&&el("small",{},a.nota)),j&&!tem?andamento(a.id,j):el("button.botao"+(tem?"":".forte"),{disabled:tem,"aria-label":(tem?"Instalado: ":"Instalar ")+a.nome,onclick:()=>instalar(a)},tem?"Instalado":"Instalar"))}))}
 function andamento(id,j){return j.fase==="erro"?el("div",{},el("p.erro",{},j.erro),el("button.botao",{onclick:async()=>{await tentar(()=>api("app",{acao:"dispensar",id}));atualizar()}},"Entendi")):
  el("div",{style:{maxWidth:"320px"}},el("small",{},j.fase==="ligando"?"Ligando…":`Baixando… ${j.pct}%`),el("div.barra",{},el("i",{style:{width:(j.fase==="ligando"?100:j.pct)+"%"}})))}
 function instalar(a){const ps=Object.keys(a.pastas||{});formulario(`Instalar o ${a.nome}?`,[el("p",{},a.desc),ps.length>0&&el("p.sub",{},`Ele vai poder ler (sem alterar) ${ps.length>1?"as pastas":"a pasta"} ${ps.join(" e ")}.`),a.volumes.length>0&&el("p.sub",{},"Quando ele abrir, cria logo o seu usuário e senha, se ele pedir. Quem chegar primeiro vira o dono.")].filter(Boolean),"Instalar",async()=>{await api("instalar",{id:a.id});await atualizar()})}
@@ -2641,13 +2795,15 @@ function gerenciar(a){const on=a.estado==="running";
 /* espaco */
 const CORES={Fotos:"#f2b36b","Vídeos":"#e2705c","Músicas":"#c98bd0",Documentos:"#7fb2ea",Outros:"#9fb0b8","Contas da família":"#d9d26a",Lixeira:"#6d7b83",Nextcloud:"#3f8fd0",Minecraft:"#74b85a","Apps Docker":"#45b5ac",Sistema:"#c9d3d6"};
 let abaM="desempenho";
+function partesDisco(r){const d=r.dados,p=[];if(!d)return p;for(const[k,v]of Object.entries(d.tipos))p.push([k,v]);p.push(["Lixeira",d.lixeira],["Nextcloud",d.nextcloud||0],["Minecraft",d.minecraft||0],["Apps Docker",d.docker||0]);
+ p.push(["Sistema",Math.max(0,r.usado-p.reduce((a,x)=>a+x[1],0))]);return p.filter(x=>x[1]>0)}
 async function verMonitor(){
  const abas=()=>el("div.abas",{role:"tablist"},[["desempenho","Desempenho"],["espaco","Espaço"]].map(([k,n])=>el("button.botao",{role:"tab","aria-selected":abaM===k,onclick:()=>{abaM=k;tentar(verMonitor)}},n)));
  if(abaM==="espaco")return verDiscos(abas);
  const r=await api("monitor");if(vista!=="monitor"||abaM!=="desempenho")return;
  pagina(el("div.topo",{},el("h1",{},"Monitor"),el("button.botao",{onclick:()=>tentar(verMonitor)},"Atualizar")),abas(),
   r.passado.length>1?el("div.graficos",{},grafico("Processador",r.passado,1,100,v=>Math.round(v)+"%"),grafico("Memória",r.passado,2,100,v=>Math.round(v)+"%"),grafico("Baixando",r.passado,3,0,v=>tam(v)+"/s"),grafico("Enviando",r.passado,4,0,v=>tam(v)+"/s")):el("div.vidro.vazio",{},"Os gráficos aparecem depois de uns 2 minutos com o painel ligado."),
-  el("h2",{},"Quem usa mais memória"),el("div.vidro.lista",{},r.processos.map(p=>el("div.item",{style:{minHeight:"50px"}},el("div.nome",{},p.nome==="java"?"java (Minecraft)":p.nome,p.n>1&&el("small",{},p.n+" processos")),el("span",{},tam(p.ram))))),el("p.sub",{style:{marginTop:"12px"}},"Programas que dividem memória aparecem um pouco maiores do que são."))}
+  el("h2",{},"Quem usa mais memória"),el("div.vidro.lista.duas",{},r.processos.map(p=>el("div.item",{style:{minHeight:"50px"}},el("div.nome",{},p.nome==="java"?"java (Minecraft)":p.nome,p.n>1&&el("small",{},p.n+" processos")),el("span",{},tam(p.ram))))),el("p.sub",{style:{marginTop:"12px"}},"Programas que dividem memória aparecem um pouco maiores do que são."))}
 function grafico(nome,l,c,teto,f){const v=l.map(p=>p[c]),mx=teto||Math.max(1024,...v),W=600,A=130,t0=l[0][0],t1=l.at(-1)[0],X=t=>W*(t-t0)/(t1-t0||1),Y=x=>A-A*Math.min(1,x/mx);
  const pts=l.map((p,i)=>X(p[0]).toFixed(1)+","+Y(v[i]).toFixed(1)).join(" "),h=t=>new Date(t*1000).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
  const t=document.createElement("template");t.innerHTML=`<svg viewBox="0 0 ${W} ${A}" preserveAspectRatio="none" role="img"><path d="M0 ${A/2}H${W}M0 ${A}H${W}" stroke="rgb(var(--t)/.16)" vector-effect="non-scaling-stroke"/><polyline points="${pts}" fill="none" stroke="var(--luz)" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
@@ -2655,8 +2811,7 @@ function grafico(nome,l,c,teto,f){const v=l.map(p=>p[c]),mx=teto||Math.max(1024,
  return el("div.vidro.bloco.grafico",{},el("div.linha",{},el("b",{},nome),el("span",{},f(v.at(-1)))),s,el("div.linha",{},el("small",{},h(t0)),el("small",{},"máximo "+f(Math.max(...v))),el("small",{},h(t1))))}
 async function verDiscos(abas){
  const r=await api("armazenamento"),d=r.dados;if(vista!=="monitor"||abaM!=="espaco")return;
- const p=[];if(d){for(const[k,v]of Object.entries(d.tipos))p.push([k,v]);p.push(["Lixeira",d.lixeira],["Nextcloud",d.nextcloud||0],["Minecraft",d.minecraft||0],["Apps Docker",d.docker||0]);const s=p.reduce((a,x)=>a+x[1],0);p.push(["Sistema",Math.max(0,r.usado-s)])}
- const v=p.filter(x=>x[1]>0);
+ const v=partesDisco(r);
  pagina(el("div.topo",{},el("h1",{},"Monitor"),el("button.botao",{disabled:r.medindo,onclick:async()=>{await tentar(()=>api("medir",{}));verDiscos(abas)}},r.medindo?"Medindo…":"Medir de novo")),abas(),
   el("div.vidro.bloco",{},el("p.grande",{},tam(r.livre)+" livres"),el("p.sub",{style:{marginBottom:"18px"}},`${tam(r.usado)} usados de ${tam(r.total)}`),
    d?[el("div.pilha",{role:"img","aria-label":v.map(x=>x[0]+" "+tam(x[1])).join(", ")},v.map(([k,b])=>el("i",{style:{width:100*b/r.total+"%",background:CORES[k]}}))),el("div.legenda",{},v.map(([k,b])=>el("div",{},el("i",{style:{background:CORES[k]}}),k,el("b",{},tam(b)))))]:el("p",{},"Medindo o disco pela primeira vez. Pode levar alguns minutos.")),
@@ -2683,24 +2838,24 @@ function abaVisual(){
  const regua=(k,max,passo=1)=>{const i=el("input",{type:"range",min:0,max,step:passo,"aria-label":k});i.value=V[k];i.oninput=()=>aplicar({...V,[k]:+i.value});i.onchange=()=>salvarVisual({[k]:+i.value});return i};
  const cor=(v,rot,ao)=>{const i=el("input",{type:"color",value:v,"aria-label":rot});i.onchange=()=>ao(i.value);return i};
  const texto=(k,p)=>{const i=el("input",{value:V[k],maxLength:40,"aria-label":p,placeholder:p});i.onchange=()=>salvarVisual({[k]:i.value});return i};
- const NOMES={relogio:"Relógio",sistema:"Sistema",apps:"Seus apps",servicos:"Serviços"};
- return[el("div.opcoes",{},
-  opcao("Nome do sistema",texto("nome","MV OS")),opcao("Frase na tela inicial",texto("saudacao","Tipo: Bem-vindo de volta")),
-  opcao("Modo",grupo(V.modo,[["escuro","Escuro"],["claro","Claro"]],k=>por({modo:k}))),
+ const nomes=Object.fromEntries(Object.entries(BLOCOS).filter(([b])=>!membro()||DO_MEMBRO.includes(b)));
+ return[el("div.quadros",{},
+  bloco("Cores e fundo",null,el("div.opcoes",{},opcao("Modo",grupo(V.modo,[["escuro","Escuro"],["claro","Claro"]],k=>por({modo:k}))),
   opcao("Fundo",grupo(V.fundo,[["mare","Maré","#0f7f86"],["brasa","Brasa","#c9402d"],["mata","Mata","#2b7a45"],["noite","Noite","#3a4a6b"],["cores","Minhas cores",V.cores[0]],["papel","Minha foto"]],k=>k==="papel"&&!papelUrl?$("escolherPapel").click():por({fundo:k}))),
   V.fundo==="cores"&&opcao("Suas três cores",el("div.temas",{},V.cores.map((c,i)=>cor(c,"Cor "+(i+1),x=>por({cores:V.cores.map((y,j)=>j===i?x:y)}))))),
   V.fundo==="papel"&&opcao("Foto de fundo",el("button.botao",{style:{justifySelf:"start"},onclick:()=>$("escolherPapel").click()},"Trocar foto")),
   V.fundo==="papel"&&opcao(V.modo==="claro"?"Clarear a foto":"Escurecer a foto",regua("escurecer",90)),
-  opcao("Cor de destaque",el("div",{},cor(V.destaque,"Cor de destaque",x=>por({destaque:x})))),
-  opcao("Força do vidro",regua("vidro",100)),opcao("Cantos arredondados",regua("cantos",32)),
-  opcao("Efeitos neste aparelho",el("div",{style:{display:"grid",gap:"8px"}},grupo(efeitos,Object.entries(NIVEIS),k=>{efeitos=k;mem.por("efeitos",k);if(k==="auto"){mem.por("ritmo",null);lentas=0}aplicarEfeitos();chegando=true;verAjustes()}),
-   el("small",{},{auto:`Mede a fluidez e se adapta sozinho. Agora está em: ${NIVEIS[nivel].toLowerCase()}.`,desligado:"Sem animação e sem desfoque. É o mais rápido.",leve:"Só transições simples, sem desfoque. Bom pra notebook mais fraco.",normal:"Animações nas telas, janelas e botões.",completo:"Tudo, com o fundo em movimento. Gasta mais bateria."}[efeitos]))),
+  opcao("Cor de destaque",el("div",{},cor(V.destaque,"Cor de destaque",x=>por({destaque:x})))))),
+  bloco("Tela inicial",null,el("div.opcoes",{},opcao("Nome do sistema",texto("nome","MV OS")),opcao("Frase na tela inicial",texto("saudacao","Tipo: Bem-vindo de volta")),
+  opcao("Relógio",grupo(V.relogio,[["grande","Grande"],["pequeno","Pequeno"]],k=>por({relogio:k}))),
+   el("div",{},el("p",{style:{marginBottom:"10px"}},"Blocos, na ordem em que aparecem"),el("div",{style:{display:"grid",gap:"8px"}},[...V.blocos.filter(b=>nomes[b]),...Object.keys(nomes).filter(b=>!V.blocos.includes(b))].map(b=>{const tem=V.blocos.includes(b),i=V.blocos.indexOf(b);
+   return el("div",{style:{display:"flex",gap:"8px",alignItems:"center"}},el("label.check",{style:{marginRight:"auto"}},el("input",{type:"checkbox",checked:tem,onchange:()=>por({blocos:tem?V.blocos.filter(x=>x!==b):[...V.blocos,b]})}),nomes[b]),tem&&i>0&&el("button.botao",{"aria-label":"Subir "+nomes[b],onclick:()=>{const l=[...V.blocos];[l[i-1],l[i]]=[l[i],l[i-1]];por({blocos:l})}},"Subir"))}))))),
+  bloco("Formato",null,el("div.opcoes",{},opcao("Força do vidro",regua("vidro",100)),opcao("Cantos arredondados",regua("cantos",32)),
   opcao("Tamanho dos ícones",grupo(V.icones,[["p","Pequeno"],["m","Médio"],["g","Grande"]],k=>por({icones:k}))),
   opcao("Letra",grupo(V.fonte,[["padrao","Padrão"],["redonda","Redonda"],["serifa","Serifa"],["mono","Código"]],k=>por({fonte:k}))),
-  opcao("Menu",grupo(V.menu,[["lado","Do lado"],["baixo","Embaixo"]],k=>por({menu:k}))),
-  opcao("Relógio",grupo(V.relogio,[["grande","Grande"],["pequeno","Pequeno"]],k=>por({relogio:k}))),
-  opcao("Blocos da tela inicial",el("div",{style:{display:"grid",gap:"8px"}},[...V.blocos,...Object.keys(NOMES).filter(b=>!V.blocos.includes(b))].map(b=>{const tem=V.blocos.includes(b),i=V.blocos.indexOf(b);
-   return el("div",{style:{display:"flex",gap:"8px",alignItems:"center"}},el("label.check",{style:{marginRight:"auto"}},el("input",{type:"checkbox",checked:tem,onchange:()=>por({blocos:tem?V.blocos.filter(x=>x!==b):[...V.blocos,b]})}),NOMES[b]),tem&&i>0&&el("button.botao",{"aria-label":"Subir "+NOMES[b],onclick:()=>{const l=[...V.blocos];[l[i-1],l[i]]=[l[i],l[i-1]];por({blocos:l})}},"Subir"))})))),
+  opcao("Menu",grupo(V.menu,[["lado","Do lado"],["baixo","Embaixo"]],k=>por({menu:k}))))),
+  bloco("Efeitos",null,el("div.opcoes",{},opcao("Efeitos neste aparelho",el("div",{style:{display:"grid",gap:"8px"}},grupo(efeitos,Object.entries(NIVEIS),k=>{efeitos=k;mem.por("efeitos",k);if(k==="auto"){mem.por("ritmo",null);lentas=0}aplicarEfeitos();chegando=true;verAjustes()}),
+   el("small",{},{auto:`Mede a fluidez e se adapta sozinho. Agora está em: ${NIVEIS[nivel].toLowerCase()}.`,desligado:"Sem animação e sem desfoque. É o mais rápido.",leve:"Só transições simples, sem desfoque. Bom pra notebook mais fraco.",normal:"Animações nas telas, janelas e botões.",completo:"Tudo, com o fundo em movimento. Gasta mais bateria."}[efeitos])))))),
   el("button.botao",{style:{marginTop:"28px"},onclick:()=>formulario("Voltar ao visual original?",[el("p",{},"Suas cores, a ordem dos apps e os textos voltam ao padrão. A foto enviada continua guardada.")],"Voltar ao original",async()=>{await salvarVisual({padrao:true});verAjustes()})},"Voltar ao original")]}
 $("escolherPapel").onchange=async e=>{const f=e.target.files[0];e.target.value="";if(!f)return;
  await tentar(async()=>{const im=await createImageBitmap(f).catch(()=>{throw new Error("Essa imagem não abriu. Tenta uma foto JPG ou PNG.")}),k=Math.min(1,2560/Math.max(im.width,im.height)),c=el("canvas",{width:Math.round(im.width*k),height:Math.round(im.height*k)}),x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);
@@ -2710,35 +2865,36 @@ async function abaContas(){
  const l=await api("contas"),cota=v=>campo("Espaço em GB (0 é sem limite)",{type:"number",min:0,max:100000,value:v,required:true});
  const nova=()=>{const n=campo("Nome, que ela usa pra entrar",{required:true,minLength:2,maxLength:24}),s=campo("Senha",{type:"password",required:true,minLength:8,autocomplete:"new-password"}),c=cota(20);formulario("Nova conta",[n,s,c],"Criar conta",async()=>{await api("contas",{acao:"criar",nome:n.campo.value,senha:s.campo.value,cota:+c.campo.value});await verAjustes()})};
  const mudar=m=>{const s=campo("Senha nova (vazio mantém a atual)",{type:"password",minLength:8,autocomplete:"new-password"}),c=cota(m.cota);formulario("Conta de "+m.nome,[c,s],"Salvar",async()=>{await api("contas",{acao:"editar",id:m.id,cota:+c.campo.value,senha:s.campo.value});await verAjustes()})};
- return[el("p.sub",{style:{maxWidth:"640px",marginBottom:"16px"}},"Cada pessoa tem os próprios arquivos, fotos e aparência, e todos dividem a pasta Compartilhado. Elas não mexem nos apps nem no servidor."),
-  l.length>0&&el("div.vidro.lista",{style:{maxWidth:"640px",marginBottom:"18px"}},l.map(m=>el("div.item",{},el("div.nome",{},m.nome,el("small",{},tam(m.usado)+(m.cota?` de ${m.cota} GB`:", sem limite"))),el("button.botao",{onclick:()=>mudar(m),"aria-label":"Editar "+m.nome},"Editar"),el("button.botao.leve",{"aria-label":"Apagar conta de "+m.nome,onclick:()=>formulario(`Apagar a conta de ${m.nome}?`,[el("p",{},"Ela não entra mais. Os arquivos dela vão pra sua lixeira, e a lixeira dela é apagada pra sempre.")],"Apagar conta",async()=>{await api("contas",{acao:"apagar",id:m.id,nome:m.nome});await verAjustes()},true)},"Apagar")))),
-  el("button.botao.forte",{onclick:nova},"Nova conta"),
-  el("p.sub",{style:{maxWidth:"640px",marginTop:"20px"}},"No painel você não vê os arquivos das outras contas, mas quem tem acesso ao terminal do servidor consegue.")]}
+ return[el("div.quadros",{},bloco("Contas",el("button.botao.forte",{onclick:nova},ic("mais"),"Nova conta"),
+   l.length?el("div",{},l.map(m=>el("div.item",{},el("span.lad",{style:{background:"#3f74ad",borderRadius:"50%"}},[...m.nome][0].toUpperCase()),el("div.nome",{},m.nome,el("small",{},tam(m.usado)+(m.cota?` de ${m.cota} GB`:", sem limite")),m.cota>0&&el("div.barra",{style:{maxWidth:"220px"}},el("i",{style:{width:Math.min(100,100*m.usado/(m.cota*1073741824))+"%"}}))),el("button.botao",{onclick:()=>mudar(m),"aria-label":"Editar "+m.nome},"Editar"),el("button.botao.leve",{"aria-label":"Apagar conta de "+m.nome,onclick:()=>formulario(`Apagar a conta de ${m.nome}?`,[el("p",{},"Ela não entra mais. Os arquivos dela vão pra sua lixeira, e a lixeira dela é apagada pra sempre.")],"Apagar conta",async()=>{await api("contas",{acao:"apagar",id:m.id,nome:m.nome});await verAjustes()},true)},"Apagar")))):el("div.convite",{},ic("pessoa"),el("p",{},"Só você usa o painel por enquanto. Cria uma conta pra alguém da família guardar as fotos e os arquivos aqui."))),
+  bloco("Como funciona",null,el("ul.pontos",{},["Cada pessoa tem os próprios arquivos, fotos, senha e aparência.","Todos dividem a pasta Compartilhado.","Elas não mexem nos apps nem no servidor.","No painel você não vê os arquivos delas, mas quem tem acesso ao terminal do servidor consegue."].map(x=>el("li",{},x)))))]}
 async function abaBackup(){
  const r=await api("backup"),c=r.config,st=r.estado,N={arquivos:["Meus arquivos","Tudo que você enviou pelo painel"],minecraft:["Minecraft","Mundos e backups do Crafty"],nextcloud:["Nextcloud","Fotos, contas e configurações. Ele pausa por alguns minutos durante a cópia"]};
  if(st.rodando){clearTimeout(abaBackup.t);abaBackup.t=setTimeout(()=>{if(vista==="ajustes"&&aba==="backup"&&!caixa.open)tentar(verAjustes)},4000)}
  const discos=[...r.discos];if(c.uuid&&!discos.some(d=>d.uuid===c.uuid))discos.unshift({uuid:c.uuid,nome:c.nome+" (desconectado)",t:0});
  const sel=el("select",{required:true},discos.map(d=>el("option",{value:d.uuid},d.nome+(d.t?", "+tam(d.t):""))));if(c.uuid)sel.value=c.uuid;
  const cs=r.tem.map(k=>{const i=el("input",{type:"checkbox",checked:c.itens?c.itens.includes(k):true});i.k=k;return i}),auto=el("input",{type:"checkbox",checked:c.auto??true});
- return[c.uuid&&el("div.vidro.bloco.caixinha",{style:{marginBottom:"20px"}},el("div",{},el("b",{},st.rodando?"Backup rodando: "+st.etapa:st.erro?"O último backup falhou":st.ultimo_ok?"Backup em dia":"Ainda sem backup"),el("small",{},"Última cópia completa: "+quando(st.ultimo_ok)+(st.livre!=null&&!st.erro?` · ${tam(st.livre)} livres no HD`:""))),
-   st.erro&&el("p.erro",{},st.erro),!st.erro&&(st.avisos||[]).map(a=>el("p",{},"Atenção: "+a)),el("div",{},el("button.botao.forte",{disabled:st.rodando,onclick:async()=>{if(await tentar(()=>api("backup",{acao:"iniciar"}),"Backup começou."))setTimeout(()=>tentar(verAjustes),1200)}},"Fazer backup agora"))),
-  discos.length?el("form.vidro.bloco.caixinha",{onsubmit:async e=>{e.preventDefault();if(await tentar(()=>api("backup",{acao:"config",uuid:sel.value,itens:cs.filter(i=>i.checked).map(i=>i.k),auto:auto.checked}),"Backup configurado."))verAjustes()}},
+ return[el("div.quadros",{},c.uuid&&bloco("Situação",null,el("div.pilhaf",{},el("div",{},el("b",{},st.rodando?"Backup rodando: "+st.etapa:st.erro?"O último backup falhou":st.ultimo_ok?"Backup em dia":"Ainda sem backup"),el("small",{},"Última cópia completa: "+quando(st.ultimo_ok)+(st.livre!=null&&!st.erro?` · ${tam(st.livre)} livres no HD`:""))),
+   st.erro&&el("p.erro",{},st.erro),!st.erro&&(st.avisos||[]).map(a=>el("p",{},"Atenção: "+a)),el("div",{},el("button.botao.forte",{disabled:st.rodando,onclick:async()=>{if(await tentar(()=>api("backup",{acao:"iniciar"}),"Backup começou."))setTimeout(()=>tentar(verAjustes),1200)}},"Fazer backup agora")))),
+  discos.length?bloco("O que copiar e pra onde",null,el("form.pilhaf",{onsubmit:async e=>{e.preventDefault();if(await tentar(()=>api("backup",{acao:"config",uuid:sel.value,itens:cs.filter(i=>i.checked).map(i=>i.k),auto:auto.checked}),"Backup configurado."))verAjustes()}},
    el("label",{},"HD externo",sel),el("div",{style:{display:"grid",gap:"12px"}},"O que copiar",cs.map(i=>el("label.check",{},i,el("span",{},N[i.k][0],el("small",{},N[i.k][1]))))),el("label.check",{},auto,"Copiar sozinho todo dia às 4h"),
-   el("p.sub",{},"Nada que já está no HD é apagado fora da pasta MV OS Backup. Arquivos trocados ou excluídos ficam guardados por 30 dias em “_versoes antigas”. O HD não é criptografado, então guarda ele num lugar seguro."),el("div",{},el("button.botao.forte",{},"Salvar")))
-  :el("div.vidro.vazio",{style:{maxWidth:"640px"}},el("p",{style:{marginBottom:"16px"}},"Nenhum HD externo encontrado. Liga um HD ou pendrive na entrada USB do servidor. Ele precisa estar formatado em exFAT, NTFS ou ext4."),el("button.botao",{onclick:()=>tentar(verAjustes)},"Procurar de novo"))]}
+   el("p.sub",{},"Nada que já está no HD é apagado fora da pasta MV OS Backup. Arquivos trocados ou excluídos ficam guardados por 30 dias em “_versoes antigas”. O HD não é criptografado, então guarda ele num lugar seguro."),el("div",{},el("button.botao.forte",{},"Salvar"))))
+  :bloco("HD externo",null,el("div.convite",{},ic("disco"),el("p",{},"Nenhum HD externo encontrado. Liga um HD ou pendrive na entrada USB do servidor. Ele precisa estar formatado em exFAT, NTFS ou ext4."),el("button.botao",{onclick:()=>tentar(verAjustes)},"Procurar de novo"))),!c.uuid&&bloco("O que ele guarda",null,el("ul.pontos",{},["Seus arquivos e os das contas da família.","Os mundos e backups do Minecraft.","As fotos, contas e configurações do Nextcloud.","O que mudar ou for apagado fica guardado por 30 dias."].map(x=>el("li",{},x)))))]}
 async function abaRede(){
  const r=await api("backup"),h=location.hostname,s=campo(r.rede?"Trocar a senha da pasta":"Crie uma senha pra pasta",{type:"password",required:true,minLength:8,autocomplete:"new-password"}),b=el("button.botao.forte",{},r.rede?"Trocar senha":"Ligar pasta de rede");
- return[el("div.vidro.bloco.caixinha",{},el("div",{},el("b",{},r.rede?"Pasta de rede ligada":"Pasta de rede desligada"),el("small",{},"Seus arquivos do MV OS aparecem como uma pasta normal no Windows e no iPhone.")),
+ return[el("div.quadros",{},bloco("Pasta de rede",null,el("div.pilhaf",{},el("div",{},el("b",{},r.rede?"Pasta de rede ligada":"Pasta de rede desligada"),el("small",{},"Seus arquivos do MV OS aparecem como uma pasta normal no Windows e no iPhone.")),
    r.rede&&el("div",{style:{display:"grid",gap:"6px"}},el("p",{},"Windows, na barra do Explorador: ",el("b",{},`\\\\${h}\\MVOS`)),el("p",{},"iPhone, em Arquivos > Conectar ao Servidor: ",el("b",{},`smb://${h}/MVOS`)),el("p",{},"Usuário: ",el("b",{},"mvos"))),
-   el("form",{style:{display:"grid",gap:"14px"},onsubmit:async e=>{e.preventDefault();b.disabled=true;b.textContent="Preparando, pode levar uns minutos…";if(await tentar(()=>api("rede",{ligar:true,senha:s.campo.value}),"Pasta de rede pronta."))verAjustes();else{b.disabled=false;b.textContent="Tentar de novo"}}},s,el("div.acoes",{style:{justifyContent:"flex-start"}},b,r.rede&&el("button.botao",{type:"button",onclick:async()=>{if(await tentar(()=>api("rede",{ligar:false}),"Pasta de rede desligada."))verAjustes()}},"Desligar")))),
-  el("p.sub",{style:{marginTop:"16px",maxWidth:"640px"}},"Só entra quem está na sua rede de casa ou no seu Tailscale. Arquivos apagados pela pasta de rede não passam pela lixeira.")]}
+   el("form",{style:{display:"grid",gap:"14px"},onsubmit:async e=>{e.preventDefault();b.disabled=true;b.textContent="Preparando, pode levar uns minutos…";if(await tentar(()=>api("rede",{ligar:true,senha:s.campo.value}),"Pasta de rede pronta."))verAjustes();else{b.disabled=false;b.textContent="Tentar de novo"}}},s,el("div.acoes",{style:{justifyContent:"flex-start"}},b,r.rede&&el("button.botao",{type:"button",onclick:async()=>{if(await tentar(()=>api("rede",{ligar:false}),"Pasta de rede desligada."))verAjustes()}},"Desligar"))))),
+  bloco("Bom saber",null,el("ul.pontos",{},["Só entra quem está na sua rede de casa ou no seu Tailscale.","Dá pra arrastar arquivos direto pelo Explorador do Windows.","No iPhone, a pasta aparece no app Arquivos.","O que você apaga pela pasta de rede não passa pela lixeira."].map(x=>el("li",{},x)))))]}
 function abaSistema(){
  const a=campo("Senha atual",{type:"password",required:true,autocomplete:"current-password"}),n=campo("Senha nova",{type:"password",required:true,minLength:8,autocomplete:"new-password"}),erro=el("p.erro",{role:"alert"});
  const energia=(acao,t,txt)=>()=>{const s=campo("Senha do painel",{type:"password",required:true,autocomplete:"current-password"});formulario(t,[el("p",{},txt),s],acao==="desligar"?"Desligar":"Reiniciar",async()=>{await api("energia",{acao,senha:s.campo.value});avisar(acao==="desligar"?"Desligando o servidor.":"Reiniciando. Volta em alguns minutos.")},true)};
- return[!membro()&&[el("h2",{style:{marginTop:"0"}},"Atualizações"),el("div.vidro.bloco.estreito",{id:"atual"})],
-  el("h2",{},"Trocar a senha"),el("form.vidro.bloco.estreito",{onsubmit:async e=>{e.preventDefault();erro.textContent="";try{await api("senha",{atual:a.campo.value,nova:n.campo.value});e.target.reset();avisar("Senha trocada. Os outros aparelhos vão ter que entrar de novo.")}catch(x){erro.textContent=x.message}}},a,n,erro,el("button.botao.forte",{},"Trocar senha")),
-  !membro()&&[el("h2",{},"Energia"),el("div.temas",{},el("button.botao",{onclick:energia("reiniciar","Reiniciar o servidor?","O Minecraft, o Nextcloud e os apps saem do ar por alguns minutos. Se o Acer não voltar sozinho, alguém precisa ir até ele.")},"Reiniciar servidor"),el("button.botao",{onclick:energia("desligar","Desligar o servidor?","Depois disso não dá pra ligar pela internet. Alguém precisa apertar o botão no Acer.")},"Desligar servidor"))],
-  el("h2",{},"Sessão"),el("button.botao",{onclick:async()=>{await tentar(()=>api("sair",{}));telaLogin()}},"Sair do painel"),el("p.sub",{style:{marginTop:"28px"}},`MV OS ${E.versao} em ${E.host}`)]}
+ const ficha=l=>el("dl.fatos",{},l.map(([k,v])=>[el("dt",{},k),el("dd",{},v)]).flat());
+ return[el("div.quadros",{},!membro()&&bloco("Atualizações",null,el("div.pilhaf",{id:"atual"})),
+  bloco(membro()?"Sua conta":"Sobre o servidor",null,ficha(membro()?[["Conta",E.conta],["Usado",tam(E.cota.usado)],["Limite",E.cota.limite?tam(E.cota.limite):"Sem limite"],["Versão","MV OS "+E.versao]]:
+   [["Nome",E.host],["Versão","MV OS "+E.versao],["Ligado há",tempo(E.ligado)],["Processador",plural(E.nucleos,"núcleo","núcleos")],["Memória",tam(E.ram.total)],["Disco",tam(E.disco.total)],["Endereço",location.host]])),
+  bloco("Trocar a senha",null,el("form.pilhaf",{onsubmit:async e=>{e.preventDefault();erro.textContent="";try{await api("senha",{atual:a.campo.value,nova:n.campo.value});e.target.reset();avisar("Senha trocada. Os outros aparelhos vão ter que entrar de novo.")}catch(x){erro.textContent=x.message}}},a,n,erro,el("button.botao.forte",{},"Trocar senha"))),
+  bloco(membro()?"Sessão":"Energia e sessão",null,!membro()&&el("div.temas",{},el("button.botao",{onclick:energia("reiniciar","Reiniciar o servidor?","O Minecraft, o Nextcloud e os apps saem do ar por alguns minutos. Se o Acer não voltar sozinho, alguém precisa ir até ele.")},"Reiniciar servidor"),el("button.botao",{onclick:energia("desligar","Desligar o servidor?","Depois disso não dá pra ligar pela internet. Alguém precisa apertar o botão no Acer.")},"Desligar servidor")),el("button.botao",{style:{marginTop:"12px"},onclick:async()=>{await tentar(()=>api("sair",{}));telaLogin()}},"Sair do painel")))]}
 let atualizando=false;
 function pintarAtual(){const u=E.atualizacao;redesenhar("atual",[u,atualizando,E.versao],()=>{
  if(atualizando)return[el("div.linha",{style:{alignItems:"baseline"}},el("b",{id:"upEtapa",role:"status"},"Começando"),el("span.porcento",{id:"upPct"},"0%")),el("div.barra.viva",{role:"progressbar","aria-label":"Progresso da atualização","aria-valuemin":0,"aria-valuemax":100,id:"upBarra"},el("i",{id:"upCheio"})),el("p.sub",{},"Pode deixar aberto que a página recarrega sozinha. O Minecraft e os apps continuam ligados.")];
@@ -2764,7 +2920,10 @@ async function atualizarPainel(){
  clearInterval(anda);atualizando=false;await atualizar().catch(()=>{});pintarAtual();avisar(erro||"A atualização não terminou, então a versão antiga continua funcionando.")}
 
 /* ciclo */
-function pintar(){if(!E||$("painel").hidden)return;$("maquina").textContent=`${E.conta||E.host} · versão ${E.versao}`;pintarTarefa();if(vista==="inicio"&&$("hora"))pintarInicio();if(vista==="apps"&&$("loja"))pintarApps();if(vista==="ajustes"&&$("atual"))pintarAtual();
+function pintarPe(){const u=membro()?E.cota.usado:E.disco.usado,t=membro()?E.cota.limite:E.disco.total;
+ if(!$("peNome"))$("maquina").replaceChildren(el("div.pe",{},el("div.linha",{},el("span",{},"Espaço"),el("span",{id:"pePct"})),el("div.barra",{},el("i",{id:"peBarra"})),el("small",{id:"peLivre"})),el("p",{id:"peNome"}));
+ const p=t?100*u/t:0;$("pePct").textContent=t?Math.round(p)+"%":"";$("peBarra").style.width=Math.min(100,p)+"%";$("peBarra").parentNode.hidden=!t;$("peLivre").textContent=t?tam(Math.max(0,t-u))+" livres":tam(u)+" usados";$("peNome").textContent=`${E.conta||E.host} · versão ${E.versao}`}
+function pintar(){if(!E||$("painel").hidden)return;pintarPe();pintarTarefa();if(vista==="inicio"&&$("casa"))pintarInicio();if(vista==="apps"&&$("loja"))pintarApps();if(vista==="ajustes"&&$("atual"))pintarAtual();
  if(membro())return;const a=document.querySelector("#secoes [data-k=ajustes]");a.classList.toggle("novo",E.atualizacao.tem);E.atualizacao.tem?a.setAttribute("aria-label","Ajustes, tem atualização"):a.removeAttribute("aria-label")}
 function chegou(e){const troca=!E||E.conta!==e.conta;E=e;if(troca)montarMenu();const v=JSON.stringify(e.visual),mexendo=document.activeElement?.type==="range";if(!mexendo&&(v!==JSON.stringify(V)||e.papel.split("&")[0]!==papelUrl.split("&")[0]))aplicar(e.visual,e.papel)}
 async function atualizar(){chegou(await api("estado"));pintar()}

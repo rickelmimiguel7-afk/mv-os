@@ -4,7 +4,7 @@ import base64, collections, getpass, hashlib, hmac, http.client, json, mimetypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-VERSAO = "1.1.0"
+VERSAO = "1.2.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
@@ -25,7 +25,7 @@ AJUDANTE = ["sudo", "-n", BASE + "/ajudante.py"]
 CHAVE = secrets.token_bytes(32)  # trocada pela chave salva quando o painel liga
 COR = re.compile(r"#[0-9a-f]{6}")
 VISUAL = {"nome": "MV OS", "modo": "escuro", "fundo": "mare", "cores": ["#0e5d66", "#7d3b30", "#0a3a50"], "destaque": "#ffd3a0", "vidro": 50, "escurecer": 30,
-          "cantos": 22, "icones": "m", "menu": "lado", "fonte": "padrao", "relogio": "grande", "saudacao": "", "blocos": ["relogio", "sistema", "apps", "servicos"], "ordem": [], "ocultos": []}
+          "cantos": 22, "icones": "m", "menu": "lado", "fonte": "padrao", "relogio": "grande", "saudacao": "", "blocos": ["relogio", "sistema", "apps", "servicos", "recentes", "espaco", "fotos", "backup"], "painel": 2, "ordem": [], "ocultos": []}
 OPCOES = {"modo": ("escuro", "claro"), "fundo": ("mare", "brasa", "mata", "noite", "cores", "papel"), "icones": ("p", "m", "g"), "menu": ("lado", "baixo"),
           "fonte": ("padrao", "redonda", "serifa", "mono"), "relogio": ("grande", "pequeno")}
 SERVICOS = {
@@ -307,7 +307,12 @@ def gaveta(cfg):
 
 
 def visual():
-    return {**VISUAL, **gaveta(ler_config()).get("visual", {})}
+    salvo = gaveta(ler_config()).get("visual", {})
+    v = {**VISUAL, **salvo}
+    if salvo and salvo.get("painel") != 2:  # quem veio da 1.1 ganha os blocos novos da tela inicial
+        v["blocos"] = [*v["blocos"], "recentes", "espaco", "fotos", "backup"]
+        v["painel"] = 2
+    return v
 
 
 def validar_visual(d):
@@ -323,6 +328,8 @@ def validar_visual(d):
             v[k] = x
         elif k in ("vidro", "escurecer", "cantos") and isinstance(x, int) and 0 <= x <= {"vidro": 100, "escurecer": 90, "cantos": 32}[k]:
             v[k] = x
+        elif k == "painel" and x == 2:
+            v[k] = 2
         elif k == "blocos" and isinstance(x, list) and len(set(map(str, x))) == len(x) and set(map(str, x)) <= set(VISUAL["blocos"]):
             v[k] = x
         elif k in ("ordem", "ocultos") and isinstance(x, list) and len(x) <= 100 and all(re.fullmatch(r"[A-Za-z0-9-]{1,45}", str(i)) for i in x):
@@ -339,9 +346,9 @@ class Tamanhos:
     """Calcula em segundo plano, porque medir o disco inteiro demora."""
     dados, rodando, quando = None, False, 0
 
-    def ver(self, forcar=False):
+    def ver(self, forcar=False, idade=900):
         with trava:
-            velho = time.monotonic() - self.quando > 900 or not self.quando
+            velho = time.monotonic() - self.quando > idade or not self.quando
             if (velho or forcar) and not self.rodando:
                 self.rodando = True
                 threading.Thread(target=self._medir, daemon=True).start()
@@ -583,6 +590,42 @@ def fotos():
                     continue
     l.sort(reverse=True)
     return {"total": len(l), "itens": [ficha(c) for _, c in l[:3000]]}
+
+
+inicios = {}  # cache curto da tela inicial de cada conta
+
+
+def inicio():
+    quando, l = inicios.get(usuario(), (0, []))
+    if time.monotonic() - quando > 30 or not quando:
+        l = []
+        for d, _, ns in andar():
+            for n in ns:
+                try:
+                    st = os.lstat(os.path.join(d, n))
+                    l.append((st.st_mtime, st.st_ctime, os.path.join(d, n)))
+                except OSError:
+                    continue
+        # recentes pela hora em que chegaram aqui, fotos pela data em que foram tiradas
+        rec = [c for _, _, c in sorted(l, key=lambda x: -x[1])[:7]]
+        fts = [c for _, _, c in sorted(l, reverse=True) if EXT.get(c.rsplit(".", 1)[-1].lower()) == "Fotos" and not c.lower().endswith(".svg")][:10]
+        l = [rec, fts]
+        inicios[usuario()] = time.monotonic(), l
+
+    def fichas(cs):
+        r = []
+        for c in cs:
+            try:
+                r.append(ficha(c))
+            except OSError:
+                continue
+        return r
+    r = {"recentes": fichas(l[0]), "fotos": fichas(l[1])}
+    if not usuario():
+        t = tamanhos.ver(idade=6 * 3600)
+        d = shutil.disk_usage("/")
+        r |= {"passado": list(medidor.passado)[-60:], "backup": copia.info, "espaco": {**t, "total": d.total, "usado": d.total - d.free, "livre": d.free}}
+    return r
 
 
 vez_mini = threading.Semaphore(1)  # uma miniatura por vez, pra nao pesar no processador
@@ -899,7 +942,7 @@ def estado_dono():
 
 
 # Tudo que um membro pode usar. O que nao esta aqui e so do dono.
-LIVRES = {"/api/" + r for r in ("estado arquivos lixeira enviar papel pasta renomear mover excluir compartilhar buscar fotos texto "
+LIVRES = {"/api/" + r for r in ("estado inicio arquivos lixeira enviar papel pasta renomear mover excluir compartilhar buscar fotos texto "
                                 "compactar extrair tarefa visual senha sair").split()}
 
 
@@ -993,6 +1036,8 @@ class Painel(BaseHTTPRequestHandler):
             return self.enviar(listar(q.get("p")))
         if rota == "/api/buscar":
             return self.enviar(buscar(q.get("q")))
+        if rota == "/api/inicio":
+            return self.enviar(inicio())
         if rota == "/api/fotos":
             return self.enviar(fotos())
         if rota == "/api/texto":
@@ -1119,6 +1164,7 @@ class Painel(BaseHTTPRequestHandler):
                     os.utime(tmp, (int(quando), int(quando)))
                 os.rename(tmp, final)
             cotas.pop(usuario(), None)
+            inicios.pop(usuario(), None)
         finally:
             ocupados.discard(tmp)
             if os.path.exists(tmp):

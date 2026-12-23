@@ -7,9 +7,9 @@ cd "$(dirname "$0")"
 cat <<'TOPO'
 #!/usr/bin/env bash
 # MV OS @V@ - painel para Ubuntu Server
-# Novidade: Barra de progresso com porcentagem nas atualizações
-# Novidade: Animações e efeitos que se adaptam à velocidade de cada aparelho
-# Novidade: Opção de escolher ou desligar os efeitos em Ajustes, na aba Aparência
+# Novidade: Tela inicial nova, com desempenho ao vivo, arquivos recentes, fotos, espaço e backup
+# Novidade: Arquivos em lista ou em grade, com miniatura das fotos
+# Novidade: Ajustes, loja e monitor reorganizados, usando a tela toda
 #
 #   Instalar:      sudo bash instalar-mv-os.sh
 #   Atualizar pela rede:  sudo bash instalar-mv-os.sh --repo SEU-USUARIO/mv-os
