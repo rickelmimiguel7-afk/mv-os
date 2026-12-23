@@ -478,9 +478,9 @@ button,a,label,input,select{touch-action:manipulation;-webkit-tap-highlight-colo
 [data-efeitos=normal] #cena *,[data-efeitos=normal] #varal .flutua{animation:none!important}#cena .fumaca{opacity:.8}
 /* neve desenhada por cima da borda do bloco (nevar, no app.js) */
 .neve{position:absolute;left:-1px;top:-1px;width:auto!important;height:30px!important;max-width:none;overflow:visible;pointer-events:none;z-index:2}
-[data-epoca=natal] :is(.medidor,.app .icone){position:relative;overflow:visible}
-[data-epoca=natal] .medidor>.faisca{border-radius:0 0 var(--raio) var(--raio);overflow:hidden}
-[data-epoca=natal] .medidores{row-gap:22px}
+[data-epoca] :is(.medidor,.app .icone){position:relative;overflow:visible}
+[data-epoca] .medidor>.faisca{border-radius:0 0 var(--raio) var(--raio);overflow:hidden}
+[data-epoca] .medidores{row-gap:22px}
 
 /* entrada com perfil */
 #login form{position:relative;justify-items:stretch;text-align:center}#login label{text-align:left}
@@ -506,3 +506,17 @@ body:has(#painel[hidden]) #cena{bottom:0}
 @keyframes chegar{from{opacity:0;transform:translateY(26px)}}@keyframes gorro{from{transform:rotate(-23deg)}to{transform:rotate(-15deg)}}
 #erroLogin:empty{display:none}
 @media(max-height:700px){[data-epoca] #login{padding-top:104px;padding-bottom:24px}#login form{gap:11px;padding:20px 26px}#cara{width:132px;height:132px}#fotoLogin{width:92px;height:92px}.coroa{width:132px;height:132px}.gorro{width:70px;height:58px;top:-14px}}
+[data-epoca=anonovo] .barra i{background:repeating-linear-gradient(-45deg,#ffd977 0px 8px,#b8861c 8px 16px,#fff3cf 16px 24px)}
+[data-epoca=carnaval] .barra i{background:repeating-linear-gradient(-45deg,#ff5fa8 0px 8px,#ffe066 8px 16px,#35d6c2 16px 24px,#8f6bff 24px 32px)}
+[data-epoca=pascoa] .barra i{background:repeating-linear-gradient(-45deg,#ffc2d9 0px 8px,#ffe89a 8px 16px,#a9e6c8 16px 24px,#b9c9ff 24px 32px)}
+[data-epoca=maes] .barra i{background:repeating-linear-gradient(-45deg,#ff7fa6 0px 8px,#fff 8px 16px,#ffc37a 16px 24px)}
+[data-epoca=namorados] .barra i{background:repeating-linear-gradient(-45deg,#e8345a 0px 8px,#ffd0dc 8px 16px)}
+[data-epoca=junina] .barra i{background:repeating-linear-gradient(-45deg,#f0503c 0px 8px,#ffc93d 8px 16px,#3f9be0 16px 24px,#46b56a 24px 32px)}
+[data-epoca=pais] .barra i{background:repeating-linear-gradient(-45deg,#2f6ca8 0px 8px,#ffdb9a 8px 16px,#8cc4ff 16px 24px)}
+[data-epoca=independencia] .barra i{background:repeating-linear-gradient(-45deg,#1f9e4a 0px 8px,#ffd92e 8px 16px,#23489e 16px 24px)}
+[data-epoca=criancas] .barra i{background:repeating-linear-gradient(-45deg,#ff5f57 0px 8px,#ffd43d 8px 16px,#46c46f 16px 24px,#4aa3ff 24px 32px)}
+[data-epoca=bruxas] .barra i{background:repeating-linear-gradient(-45deg,#6fe05a 0px 8px,#2a1140 8px 16px,#f07c1e 16px 24px,#2a1140 24px 32px)}
+[data-epoca=consciencia] .barra i{background:repeating-linear-gradient(-45deg,#c8402c 0px 8px,#ffc94d 8px 16px,#2f8f52 16px 24px,#1a0f0a 24px 32px)}
+[data-epoca=verao] .barra i{background:repeating-linear-gradient(-45deg,#1fb0c0 0px 8px,#fff 8px 16px,#ff8f6b 16px 24px)}
+@media(min-width:781px) and (max-width:1250px){.ilustra{max-width:440px}}
+[data-epoca]:not([data-epoca=natal]) .quadro>header{margin-top:5px}
