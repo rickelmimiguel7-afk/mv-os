@@ -1,5 +1,4 @@
-Temas de época: o painel se enfeita sozinho no Natal, Ano Novo, Carnaval, festa junina e em mais dez datas
-No Natal tem fundo vermelho, neve caindo e juntando nos blocos, luzinhas piscando, pinheiros e um trenó que passa voando
-Um botão na tela inicial liga e desliga o tema na hora
-Em Ajustes, Aparência, dá pra experimentar qualquer tema fora da data e deixar fixo
-Toca nas luzinhas ou no desenho ao lado da frase pra soltar confete
+O "Atualizar sozinho" agora procura versão nova a cada minuto, sem parar, mesmo com o painel fechado
+Ele já vem ligado, e ligar a caixinha procura e instala na hora
+Em Ajustes, Sistema, aparece a hora da última procura
+Se uma versão falhar, ele espera uma hora e tenta no máximo três vezes

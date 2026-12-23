@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import janela
 
-VERSAO = "1.5.0"
+VERSAO = "1.5.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
@@ -223,10 +223,14 @@ class Apps:
 apps = Apps()
 
 
+FONTE = "https://raw.githubusercontent.com"
+
+
 class Atualizacao:
-    """Procura versao nova a cada 30 minutos. Quem baixa e instala e o ajudante, so do repositorio definido no terminal."""
+    """Procura versao nova a cada minuto, sem parar. Quem baixa e instala e o ajudante, so do repositorio definido no terminal."""
     def __init__(self):
         self.info, self.erro, self.instalando = {}, "", 0
+        self.marca, self.quando, self.espera, self.acordar = "", 0, 60, threading.Event()
 
     def procurar(self):
         try:
@@ -247,20 +251,59 @@ class Atualizacao:
 
     def ver(self):
         return {"repo": self.info.get("repo", ""), "nova": self.info.get("nova", ""), "tem": self.info.get("tem", False),
-                "notas": self.info.get("notas", []), "erro": self.erro, "visto": bool(self.info or self.erro), "auto": bool(ler_config().get("auto"))}
+                "notas": self.info.get("notas", []), "erro": self.erro, "visto": bool(self.info or self.erro), "auto": bool(ler_config().get("auto", True)), "quando": self.quando}
+
+    def mudou(self):
+        """Pergunta ao GitHub se o arquivo mudou. Quase sempre a resposta e um 'nao' de poucos bytes."""
+        repo = (ler("/etc/liquidos-repo") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", repo):
+            return self.quando == 0
+        url = f"{FONTE}/{repo}/HEAD/instalar-mv-os.sh?t={int(time.time())}"
+        r = urllib.request.Request(url, headers={"If-None-Match": self.marca or '"-"', "User-Agent": "MV-OS"})
+        try:
+            with urllib.request.urlopen(r, timeout=20) as resp:
+                self.marca = resp.headers.get("ETag") or ""
+            return True
+        except urllib.error.HTTPError as e:
+            if e.code == 304:
+                return False
+            self.espera = 600 if e.code in (403, 429) else 60  # o GitHub pediu calma
+            raise
 
     def rodar(self):
         time.sleep(3)
         while True:
-            self.procurar()
-            if self.info.get("tem") and ler_config().get("auto"):
-                while ocupados or any(j["fase"] != "erro" for j in list(apps.jobs.values())):  # nao corta envios nem instalacoes
-                    time.sleep(30)
-                try:
-                    self.instalar()
-                except Erro as e:
-                    self.erro = str(e)
-            time.sleep(1800)
+            self.acordar.clear()
+            self.espera = 60
+            try:
+                # com erro anterior, confere tudo de novo
+                if self.mudou() or self.erro or not self.info:
+                    self.procurar()
+                self.quando = int(time.time())
+            except (OSError, ValueError):
+                pass  # sem internet: tenta de novo daqui a pouco
+            try:
+                self.sozinho()
+            except (Erro, OSError, ValueError) as e:
+                self.erro = str(e)
+            self.acordar.wait(self.espera)
+
+    def sozinho(self):
+        nova = self.info.get("nova")
+        if not self.info.get("tem") or not ler_config().get("auto", True):
+            return
+        if ocupados or any(j["fase"] != "erro" for j in list(apps.jobs.values())):  # nao corta envios nem instalacoes
+            self.espera = 10
+            return
+        with trava:  # se uma versao falhar, tenta no maximo 3 vezes, com uma hora entre elas
+            cfg = ler_config()
+            t = cfg.get("tentou") or {}
+            n = t.get("n", 0) if t.get("v") == nova else 0
+            if n >= 3 or (n and time.time() - t.get("q", 0) < 3600):
+                return
+            cfg["tentou"] = {"v": nova, "n": n + 1, "q": int(time.time())}
+            salvar_config(cfg)
+        self.instalar()
 
 
 atualizacao = Atualizacao()
@@ -1377,6 +1420,7 @@ class Painel(BaseHTTPRequestHandler):
     def atualizar(self, d):
         if d.get("acao") == "procurar":
             atualizacao.procurar()
+            atualizacao.quando = int(time.time())
         elif d.get("acao") == "instalar":
             if any(j["fase"] != "erro" for j in list(apps.jobs.values())):
                 raise Erro("Espera o app terminar de instalar.", 409)
@@ -1385,7 +1429,9 @@ class Painel(BaseHTTPRequestHandler):
             with trava:
                 cfg = ler_config()
                 cfg["auto"] = bool(d.get("ligado"))
+                cfg.pop("tentou", None)
                 salvar_config(cfg)
+            atualizacao.acordar.set()  # ligou: ja procura e instala na hora
         else:
             raise Erro("Ação desconhecida.")
         return atualizacao.ver()
