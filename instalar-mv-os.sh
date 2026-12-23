@@ -2,7 +2,7 @@
 # MV OS 1.8.0 - painel para Ubuntu Server
 # Novidade: Todos os temas de época refeitos, cheios de detalhe: cada um tem cenário, céu, varal e moldura dos blocos só dele
 # Novidade: Carnaval virou sambódromo, com penas, serpentina e passistas. Orgulho virou parada, com arco-íris na tela toda
-# Novidade: Mais de 45 desenhos novos, e a tela de entrada combina com cada tema
+# Novidade: Mais de 40 desenhos novos, e a tela de entrada combina com cada tema
 #
 #   Instalar:      sudo bash instalar-mv-os.sh
 #   Atualizar pela rede:  sudo bash instalar-mv-os.sh --repo SEU-USUARIO/mv-os
@@ -82,7 +82,7 @@ install -d -o liquidos -g liquidos -m 755 "$RAIZ"
 cat > "$PASTA/novidades.txt" <<'FIM_MVOS_ARQUIVO'
 Todos os temas de época refeitos, cheios de detalhe: cada um tem cenário, céu, varal e moldura dos blocos só dele
 Carnaval virou sambódromo, com penas, serpentina e passistas. Orgulho virou parada, com arco-íris na tela toda
-Mais de 45 desenhos novos, e a tela de entrada combina com cada tema
+Mais de 40 desenhos novos, e a tela de entrada combina com cada tema
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/server.py" <<'FIM_MVOS_ARQUIVO'
 #!/usr/bin/env python3
