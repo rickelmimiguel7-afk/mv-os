@@ -471,6 +471,7 @@ function pintarAtual(){const u=E.atualizacao;redesenhar("atual",[u,atualizando,E
  if(atualizando)return[el("div.linha",{style:{alignItems:"baseline"}},el("b",{id:"upEtapa",role:"status"},"Começando"),el("span.porcento",{id:"upPct"},"0%")),el("div.barra.viva",{role:"progressbar","aria-label":"Progresso da atualização","aria-valuemin":0,"aria-valuemax":100,id:"upBarra"},el("i",{id:"upCheio"})),el("p.sub",{},"Pode deixar aberto que a página recarrega sozinha. O Minecraft e os apps continuam ligados.")];
  if(u.visto&&!u.repo&&!u.erro)return[el("p",{},"Falta dizer de qual GitHub vêm as atualizações."),el("p.sub",{},"Isso é feito uma vez só, no terminal do servidor, com a opção --repo do instalador.")];
  return[el("div",{},el("b",{},u.tem?`Versão ${u.nova} disponível`:u.erro?"Não deu pra procurar":!u.visto?"Procurando…":"Você está na versão mais nova"),el("small",{},`Instalada: ${E.versao}${u.repo?" · "+u.repo:""}`)),
+  !u.tem&&E.novidades?.length>0&&el("button.vai",{style:{justifySelf:"start",marginLeft:"-8px"},onclick:novidades},"Ver o que mudou nessa versão",ic("seta")),
   u.erro&&el("p.erro",{},u.erro),u.tem&&u.notas.length>0&&el("ul",{style:{paddingLeft:"20px"}},u.notas.map(n=>el("li",{},n))),
   el("div.acoes",{style:{justifyContent:"flex-start"}},u.tem&&el("button.botao.forte",{onclick:atualizarPainel},"Atualizar agora"),el("button.botao",{onclick:async e=>{e.target.disabled=true;const r=await tentar(()=>api("atualizar",{acao:"procurar"}));e.target.disabled=false;if(r){E.atualizacao=r;pintar();if(!r.tem&&!r.erro)avisar("Você está na versão mais nova.")}}},"Procurar agora")),
   el("label.check",{},el("input",{type:"checkbox",checked:u.auto,onchange:async e=>{const r=await tentar(()=>api("atualizar",{acao:"auto",ligado:e.target.checked}),e.target.checked?"O painel vai se atualizar sozinho.":"Atualização automática desligada.");if(r)E.atualizacao=r}}),"Atualizar sozinho quando sair versão nova")].filter(Boolean)})}
@@ -502,13 +503,14 @@ async function vigiar(){
   else if(acompanhando&&!p&&++semServidor<60)faixaBarra("Reiniciando o painel",mostra);
   else{if(acompanhando){$("faixa").hidden=true;if(p?.erro)avisar(p.erro)}break}
   await new Promise(r=>setTimeout(r,700))}}finally{vigiando=false}}
+function novidades(){abrir(false,el("div.corpo.festa",{},el("div.selo",{},ic("escudo"),el("div",{},el("h2",{},`MV OS ${E.versao}`),el("small",{},"Atualização concluída"))),el("ul.pontos",{},(E.novidades||[]).map(n=>el("li",{},n))),el("div.acoes",{},el("button.botao.forte",{onclick:fechar},"Continuar"))))}
 function faixaBarra(etapa,pct){const c=$("faixa");if(!$("fxPct"))c.replaceChildren(el("div.linha",{},el("b",{},"Atualizando o MV OS"),el("span",{id:"fxPct"})),el("div.barra.viva",{role:"progressbar","aria-label":"Atualização"},el("i",{id:"fxBarra",style:{transition:"width .6s"}})),el("small",{id:"fxEtapa"}));
  c.hidden=false;$("fxPct").textContent=Math.round(pct)+"%";$("fxBarra").style.width=pct+"%";$("fxEtapa").textContent=etapa}
 function paginaNova(v){
  // nao recarrega por cima do que a pessoa esta fazendo
  const ocupada=janelas.length||caixa.open||fila.some(t=>t.st==="indo"||t.st==="espera")||["INPUT","TEXTAREA"].includes(document.activeElement?.tagName)&&document.activeElement.value;
  if(!ocupada){mem.por("atualizou","1");return location.reload()}
- $("faixa").replaceChildren(el("b",{},`O MV OS ${v} já está instalado`),el("p",{},"Recarrega a página pra usar a versão nova."),el("div",{},el("button.botao.forte",{onclick:()=>location.reload()},"Recarregar")));$("faixa").hidden=false}
+ $("faixa").replaceChildren(el("b",{},`O MV OS ${v} já está instalado`),el("p",{},"Recarrega a página pra usar a versão nova."),el("div",{},el("button.botao.forte",{onclick:()=>{mem.por("atualizou","1");location.reload()}},"Recarregar")));$("faixa").hidden=false}
 setInterval(vigiar,4000);document.addEventListener("visibilitychange",vigiar);
 
 /* ciclo */
@@ -520,7 +522,7 @@ function pintar(){if(!E||$("painel").hidden)return;pintarPe();pintarTarefa();if(
 function chegou(e){const troca=!E||E.conta!==e.conta;E=e;if(troca)montarMenu();const v=JSON.stringify(e.visual),mexendo=document.activeElement?.type==="range";if(!mexendo&&(v!==JSON.stringify(V)||e.papel.split("&")[0]!==papelUrl.split("&")[0]))aplicar(e.visual,e.papel)}
 async function atualizar(){chegou(await api("estado"));pintar()}
 function telaLogin(){fecharTodas();cheia(false);clearInterval(relogio);sessao=null;mem.por("sessao",null);if(caixa.open)fechar();$("painel").hidden=true;$("login").hidden=false;E=null;($("usuario").value?$("senha"):$("usuario")).focus()}
-async function comecar(){chegou(await api("estado"));versaoPagina||=E.versao;$("login").hidden=true;$("painel").hidden=false;await mostrar();pintar();if(mem.ler("atualizou")){mem.por("atualizou",null);avisar("MV OS atualizado pra versão "+E.versao+".")}let falhou=0;clearInterval(relogio);
+async function comecar(){chegou(await api("estado"));versaoPagina||=E.versao;$("login").hidden=true;$("painel").hidden=false;await mostrar();pintar();if(mem.ler("atualizou")){mem.por("atualizou",null);novidades()}let falhou=0;clearInterval(relogio);
  relogio=setInterval(()=>{if(document.hidden||atualizando||!(["inicio","apps","ajustes"].includes(vista)||E?.tarefa))return;atualizar().then(()=>falhou=0,()=>{if(++falhou===3&&!$("painel").hidden)avisar("Sem conexão com o servidor. Tentando de novo…")})},3000)}
 if(!V.nome)V={nome:"MV OS"};
 $("fLogin").onsubmit=async ev=>{ev.preventDefault();$("erroLogin").textContent="";

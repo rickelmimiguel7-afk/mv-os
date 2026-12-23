@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import janela
 
-VERSAO = "1.3.1"
+VERSAO = "1.3.2"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
@@ -223,7 +223,7 @@ apps = Apps()
 
 
 class Atualizacao:
-    """Procura versao nova a cada 6 horas. Quem baixa e instala e o ajudante, so do repositorio definido no terminal."""
+    """Procura versao nova a cada 30 minutos. Quem baixa e instala e o ajudante, so do repositorio definido no terminal."""
     def __init__(self):
         self.info, self.erro, self.instalando = {}, "", 0
 
@@ -259,7 +259,7 @@ class Atualizacao:
                     self.instalar()
                 except Erro as e:
                     self.erro = str(e)
-            time.sleep(6 * 3600)
+            time.sleep(1800)
 
 
 atualizacao = Atualizacao()
@@ -914,13 +914,16 @@ def discos():
         return []
 
 
+NOVIDADES = [l for l in ler(os.path.join(BASE, "novidades.txt")).splitlines() if l.strip()]
+
+
 def estado_membro():
     cfg = ler_config()
     m, (usado, lim) = cfg["membros"][usuario()], cota()
     return {"versao": VERSAO, "host": socket.gethostname(), "conta": m["nome"], "visual": visual(), "tarefa": tarefas.lista.get(usuario()),
             "papel": f"/papel?v={int(os.path.getmtime(papel()))}&b={bilhete('//papel')}" if os.path.exists(papel()) else "",
             "cota": {"usado": usado, "limite": lim}, "links": cfg.get("apps", []), "apps": [a for a in apps.ver() if a["estado"] == "running"],
-            "servicos": [], "jobs": {}, "avisos": []}
+            "novidades": NOVIDADES, "servicos": [], "jobs": {}, "avisos": []}
 
 
 def estado():
@@ -938,7 +941,7 @@ def estado_dono():
         "disco": {"usado": d.total - d.free, "total": d.total},
         "rede": {"baixa": medidor.baixa, "sobe": medidor.sobe}, "ligado": float(ler("/proc/uptime", "0").split()[0]),
         "servicos": [{"id": k, "nome": s["nome"], "ok": porta_aberta(s["porta"]), "reinicia": s["reinicia"]} for k, s in SERVICOS.items()],
-        "nucleos": os.cpu_count(), "conta": "", "tarefa": tarefas.lista.get(""), "links": ler_config().get("apps", []), "apps": apps.ver(), "docker": apps.erro, "jobs": apps.jobs,
+        "novidades": NOVIDADES, "nucleos": os.cpu_count(), "conta": "", "tarefa": tarefas.lista.get(""), "links": ler_config().get("apps", []), "apps": apps.ver(), "docker": apps.erro, "jobs": apps.jobs,
         "atualizacao": atualizacao.ver(), "visual": visual(),
         "papel": f"/papel?v={int(os.path.getmtime(papel()))}&b={bilhete('//papel')}" if os.path.exists(papel()) else "",
     }

@@ -307,3 +307,8 @@ dialog[open],dialog[open]::backdrop,#envios{animation:surgir .18s ease-out}
 @keyframes descer{from{opacity:0;transform:translate(-50%,-24px)}}
 #abertos{scrollbar-width:none}
 @media(min-width:781px) and (max-height:760px){#menu{padding-top:14px}.marca{padding-bottom:12px}#secoes a{padding:7px 12px}#abertos{margin-top:10px}#abertos a{padding:5px 10px}.pe{padding:10px 12px;margin-bottom:8px}.pe small{display:none}}
+
+.festa .selo h2{font-size:1.45rem;font-weight:500}.festa .pontos{margin:4px 0 6px}
+@keyframes pular{0%{transform:scale(.4);opacity:0}60%{transform:scale(1.15)}}
+:is([data-efeitos=normal],[data-efeitos=completo]) .festa .selo svg{animation:pular .6s .15s cubic-bezier(.2,.9,.3,1.2) both}
+:is([data-efeitos=normal],[data-efeitos=completo]) .festa li{animation:subir .4s cubic-bezier(.2,.8,.3,1) both}.festa li:nth-child(2){animation-delay:.12s!important}.festa li:nth-child(n+3){animation-delay:.24s!important}

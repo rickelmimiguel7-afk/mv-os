@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# MV OS 1.3.1 - painel para Ubuntu Server
-# Novidade: A barra de atualização aparece em qualquer tela, mesmo quando ele se atualiza sozinho
-# Novidade: A página se recarrega sozinha quando chega uma versão nova
-# Novidade: Menu do lado mais compacto em telas baixas
+# MV OS 1.3.2 - painel para Ubuntu Server
+# Novidade: Esta janela: depois de cada atualização, você vê aqui o que mudou
+# Novidade: O painel procura versão nova a cada 30 minutos, em vez de 6 horas
+# Novidade: O rodapé do menu não fica mais vazio ao recarregar com um app aberto
 #
 #   Instalar:      sudo bash instalar-mv-os.sh
 #   Atualizar pela rede:  sudo bash instalar-mv-os.sh --repo SEU-USUARIO/mv-os
@@ -79,6 +79,11 @@ prog 60 "Instalando os arquivos novos"
 mkdir -p "$PASTA"
 install -d -o liquidos -g liquidos -m 700 "$DADOS"
 install -d -o liquidos -g liquidos -m 755 "$RAIZ"
+cat > "$PASTA/novidades.txt" <<'FIM_MVOS_ARQUIVO'
+Esta janela: depois de cada atualização, você vê aqui o que mudou
+O painel procura versão nova a cada 30 minutos, em vez de 6 horas
+O rodapé do menu não fica mais vazio ao recarregar com um app aberto
+FIM_MVOS_ARQUIVO
 cat > "$PASTA/server.py" <<'FIM_MVOS_ARQUIVO'
 #!/usr/bin/env python3
 """MV OS - painel para Ubuntu Server. So usa a biblioteca padrao do Python."""
@@ -89,7 +94,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import janela
 
-VERSAO = "1.3.1"
+VERSAO = "1.3.2"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
@@ -305,7 +310,7 @@ apps = Apps()
 
 
 class Atualizacao:
-    """Procura versao nova a cada 6 horas. Quem baixa e instala e o ajudante, so do repositorio definido no terminal."""
+    """Procura versao nova a cada 30 minutos. Quem baixa e instala e o ajudante, so do repositorio definido no terminal."""
     def __init__(self):
         self.info, self.erro, self.instalando = {}, "", 0
 
@@ -341,7 +346,7 @@ class Atualizacao:
                     self.instalar()
                 except Erro as e:
                     self.erro = str(e)
-            time.sleep(6 * 3600)
+            time.sleep(1800)
 
 
 atualizacao = Atualizacao()
@@ -996,13 +1001,16 @@ def discos():
         return []
 
 
+NOVIDADES = [l for l in ler(os.path.join(BASE, "novidades.txt")).splitlines() if l.strip()]
+
+
 def estado_membro():
     cfg = ler_config()
     m, (usado, lim) = cfg["membros"][usuario()], cota()
     return {"versao": VERSAO, "host": socket.gethostname(), "conta": m["nome"], "visual": visual(), "tarefa": tarefas.lista.get(usuario()),
             "papel": f"/papel?v={int(os.path.getmtime(papel()))}&b={bilhete('//papel')}" if os.path.exists(papel()) else "",
             "cota": {"usado": usado, "limite": lim}, "links": cfg.get("apps", []), "apps": [a for a in apps.ver() if a["estado"] == "running"],
-            "servicos": [], "jobs": {}, "avisos": []}
+            "novidades": NOVIDADES, "servicos": [], "jobs": {}, "avisos": []}
 
 
 def estado():
@@ -1020,7 +1028,7 @@ def estado_dono():
         "disco": {"usado": d.total - d.free, "total": d.total},
         "rede": {"baixa": medidor.baixa, "sobe": medidor.sobe}, "ligado": float(ler("/proc/uptime", "0").split()[0]),
         "servicos": [{"id": k, "nome": s["nome"], "ok": porta_aberta(s["porta"]), "reinicia": s["reinicia"]} for k, s in SERVICOS.items()],
-        "nucleos": os.cpu_count(), "conta": "", "tarefa": tarefas.lista.get(""), "links": ler_config().get("apps", []), "apps": apps.ver(), "docker": apps.erro, "jobs": apps.jobs,
+        "novidades": NOVIDADES, "nucleos": os.cpu_count(), "conta": "", "tarefa": tarefas.lista.get(""), "links": ler_config().get("apps", []), "apps": apps.ver(), "docker": apps.erro, "jobs": apps.jobs,
         "atualizacao": atualizacao.ver(), "visual": visual(),
         "papel": f"/papel?v={int(os.path.getmtime(papel()))}&b={bilhete('//papel')}" if os.path.exists(papel()) else "",
     }
@@ -2787,6 +2795,11 @@ dialog[open],dialog[open]::backdrop,#envios{animation:surgir .18s ease-out}
 @keyframes descer{from{opacity:0;transform:translate(-50%,-24px)}}
 #abertos{scrollbar-width:none}
 @media(min-width:781px) and (max-height:760px){#menu{padding-top:14px}.marca{padding-bottom:12px}#secoes a{padding:7px 12px}#abertos{margin-top:10px}#abertos a{padding:5px 10px}.pe{padding:10px 12px;margin-bottom:8px}.pe small{display:none}}
+
+.festa .selo h2{font-size:1.45rem;font-weight:500}.festa .pontos{margin:4px 0 6px}
+@keyframes pular{0%{transform:scale(.4);opacity:0}60%{transform:scale(1.15)}}
+:is([data-efeitos=normal],[data-efeitos=completo]) .festa .selo svg{animation:pular .6s .15s cubic-bezier(.2,.9,.3,1.2) both}
+:is([data-efeitos=normal],[data-efeitos=completo]) .festa li{animation:subir .4s cubic-bezier(.2,.8,.3,1) both}.festa li:nth-child(2){animation-delay:.12s!important}.festa li:nth-child(n+3){animation-delay:.24s!important}
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/app.js" <<'FIM_MVOS_ARQUIVO'
 "use strict";
@@ -3262,6 +3275,7 @@ function pintarAtual(){const u=E.atualizacao;redesenhar("atual",[u,atualizando,E
  if(atualizando)return[el("div.linha",{style:{alignItems:"baseline"}},el("b",{id:"upEtapa",role:"status"},"Começando"),el("span.porcento",{id:"upPct"},"0%")),el("div.barra.viva",{role:"progressbar","aria-label":"Progresso da atualização","aria-valuemin":0,"aria-valuemax":100,id:"upBarra"},el("i",{id:"upCheio"})),el("p.sub",{},"Pode deixar aberto que a página recarrega sozinha. O Minecraft e os apps continuam ligados.")];
  if(u.visto&&!u.repo&&!u.erro)return[el("p",{},"Falta dizer de qual GitHub vêm as atualizações."),el("p.sub",{},"Isso é feito uma vez só, no terminal do servidor, com a opção --repo do instalador.")];
  return[el("div",{},el("b",{},u.tem?`Versão ${u.nova} disponível`:u.erro?"Não deu pra procurar":!u.visto?"Procurando…":"Você está na versão mais nova"),el("small",{},`Instalada: ${E.versao}${u.repo?" · "+u.repo:""}`)),
+  !u.tem&&E.novidades?.length>0&&el("button.vai",{style:{justifySelf:"start",marginLeft:"-8px"},onclick:novidades},"Ver o que mudou nessa versão",ic("seta")),
   u.erro&&el("p.erro",{},u.erro),u.tem&&u.notas.length>0&&el("ul",{style:{paddingLeft:"20px"}},u.notas.map(n=>el("li",{},n))),
   el("div.acoes",{style:{justifyContent:"flex-start"}},u.tem&&el("button.botao.forte",{onclick:atualizarPainel},"Atualizar agora"),el("button.botao",{onclick:async e=>{e.target.disabled=true;const r=await tentar(()=>api("atualizar",{acao:"procurar"}));e.target.disabled=false;if(r){E.atualizacao=r;pintar();if(!r.tem&&!r.erro)avisar("Você está na versão mais nova.")}}},"Procurar agora")),
   el("label.check",{},el("input",{type:"checkbox",checked:u.auto,onchange:async e=>{const r=await tentar(()=>api("atualizar",{acao:"auto",ligado:e.target.checked}),e.target.checked?"O painel vai se atualizar sozinho.":"Atualização automática desligada.");if(r)E.atualizacao=r}}),"Atualizar sozinho quando sair versão nova")].filter(Boolean)})}
@@ -3293,13 +3307,14 @@ async function vigiar(){
   else if(acompanhando&&!p&&++semServidor<60)faixaBarra("Reiniciando o painel",mostra);
   else{if(acompanhando){$("faixa").hidden=true;if(p?.erro)avisar(p.erro)}break}
   await new Promise(r=>setTimeout(r,700))}}finally{vigiando=false}}
+function novidades(){abrir(false,el("div.corpo.festa",{},el("div.selo",{},ic("escudo"),el("div",{},el("h2",{},`MV OS ${E.versao}`),el("small",{},"Atualização concluída"))),el("ul.pontos",{},(E.novidades||[]).map(n=>el("li",{},n))),el("div.acoes",{},el("button.botao.forte",{onclick:fechar},"Continuar"))))}
 function faixaBarra(etapa,pct){const c=$("faixa");if(!$("fxPct"))c.replaceChildren(el("div.linha",{},el("b",{},"Atualizando o MV OS"),el("span",{id:"fxPct"})),el("div.barra.viva",{role:"progressbar","aria-label":"Atualização"},el("i",{id:"fxBarra",style:{transition:"width .6s"}})),el("small",{id:"fxEtapa"}));
  c.hidden=false;$("fxPct").textContent=Math.round(pct)+"%";$("fxBarra").style.width=pct+"%";$("fxEtapa").textContent=etapa}
 function paginaNova(v){
  // nao recarrega por cima do que a pessoa esta fazendo
  const ocupada=janelas.length||caixa.open||fila.some(t=>t.st==="indo"||t.st==="espera")||["INPUT","TEXTAREA"].includes(document.activeElement?.tagName)&&document.activeElement.value;
  if(!ocupada){mem.por("atualizou","1");return location.reload()}
- $("faixa").replaceChildren(el("b",{},`O MV OS ${v} já está instalado`),el("p",{},"Recarrega a página pra usar a versão nova."),el("div",{},el("button.botao.forte",{onclick:()=>location.reload()},"Recarregar")));$("faixa").hidden=false}
+ $("faixa").replaceChildren(el("b",{},`O MV OS ${v} já está instalado`),el("p",{},"Recarrega a página pra usar a versão nova."),el("div",{},el("button.botao.forte",{onclick:()=>{mem.por("atualizou","1");location.reload()}},"Recarregar")));$("faixa").hidden=false}
 setInterval(vigiar,4000);document.addEventListener("visibilitychange",vigiar);
 
 /* ciclo */
@@ -3311,7 +3326,7 @@ function pintar(){if(!E||$("painel").hidden)return;pintarPe();pintarTarefa();if(
 function chegou(e){const troca=!E||E.conta!==e.conta;E=e;if(troca)montarMenu();const v=JSON.stringify(e.visual),mexendo=document.activeElement?.type==="range";if(!mexendo&&(v!==JSON.stringify(V)||e.papel.split("&")[0]!==papelUrl.split("&")[0]))aplicar(e.visual,e.papel)}
 async function atualizar(){chegou(await api("estado"));pintar()}
 function telaLogin(){fecharTodas();cheia(false);clearInterval(relogio);sessao=null;mem.por("sessao",null);if(caixa.open)fechar();$("painel").hidden=true;$("login").hidden=false;E=null;($("usuario").value?$("senha"):$("usuario")).focus()}
-async function comecar(){chegou(await api("estado"));versaoPagina||=E.versao;$("login").hidden=true;$("painel").hidden=false;await mostrar();pintar();if(mem.ler("atualizou")){mem.por("atualizou",null);avisar("MV OS atualizado pra versão "+E.versao+".")}let falhou=0;clearInterval(relogio);
+async function comecar(){chegou(await api("estado"));versaoPagina||=E.versao;$("login").hidden=true;$("painel").hidden=false;await mostrar();pintar();if(mem.ler("atualizou")){mem.por("atualizou",null);novidades()}let falhou=0;clearInterval(relogio);
  relogio=setInterval(()=>{if(document.hidden||atualizando||!(["inicio","apps","ajustes"].includes(vista)||E?.tarefa))return;atualizar().then(()=>falhou=0,()=>{if(++falhou===3&&!$("painel").hidden)avisar("Sem conexão com o servidor. Tentando de novo…")})},3000)}
 if(!V.nome)V={nome:"MV OS"};
 $("fLogin").onsubmit=async ev=>{ev.preventDefault();$("erroLogin").textContent="";

@@ -19,7 +19,7 @@ Depois abre `http://IP-DO-SERVIDOR:8090`. As próximas versões aparecem em **Aj
 ## Lançar uma versão nova
 
 1. Edita os arquivos em `fontes/`.
-2. Aumenta `VERSAO` em `fontes/server.py` e escreve as novidades em `fontes/montar.sh`.
+2. Aumenta `VERSAO` em `fontes/server.py` e escreve as novidades em `fontes/novidades.txt`, uma por linha.
 3. Roda `bash fontes/montar.sh` e envia tudo, incluindo o `instalar-mv-os.sh` gerado.
 
 O painel só se atualiza quando o número da versão aumenta.

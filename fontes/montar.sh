@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
 # Junta os arquivos desta pasta no instalador unico que o MV OS baixa ao se atualizar.
-# Pra lancar versao nova: muda VERSAO no server.py e as linhas "Novidade" aqui, e roda este arquivo.
+# Pra lancar versao nova: muda VERSAO no server.py e o novidades.txt, e roda este arquivo.
 set -euo pipefail
 cd "$(dirname "$0")"
 {
 cat <<'TOPO'
 #!/usr/bin/env bash
 # MV OS @V@ - painel para Ubuntu Server
-# Novidade: A barra de atualização aparece em qualquer tela, mesmo quando ele se atualiza sozinho
-# Novidade: A página se recarrega sozinha quando chega uma versão nova
-# Novidade: Menu do lado mais compacto em telas baixas
+@NOVIDADES@
 #
 #   Instalar:      sudo bash instalar-mv-os.sh
 #   Atualizar pela rede:  sudo bash instalar-mv-os.sh --repo SEU-USUARIO/mv-os
@@ -87,7 +85,7 @@ mkdir -p "$PASTA"
 install -d -o liquidos -g liquidos -m 700 "$DADOS"
 install -d -o liquidos -g liquidos -m 755 "$RAIZ"
 TOPO
-for f in server.py janela.py ajudante.py catalogo.json index.html estilo.css app.js icone.b64; do
+for f in novidades.txt server.py janela.py ajudante.py catalogo.json index.html estilo.css app.js icone.b64; do
   echo "cat > \"\$PASTA/$f\" <<'FIM_MVOS_ARQUIVO'"; cat $f; echo FIM_MVOS_ARQUIVO
 done
 cat <<'BASE'
@@ -155,4 +153,4 @@ TS=$(tailscale ip -4 2>/dev/null | head -n1 || true)
 for ip in $(hostname -I); do case $ip in 192.168.*|10.*) echo "  Em casa:                        http://$ip:$PORTA";; esac; done
 BASE
 echo "# FIM DO MV OS"
-} | sed "s/@V@/$(sed -n 's/^VERSAO = "\(.*\)"/\1/p' server.py)/" > ../instalar-mv-os.sh
+} | sed "s/@V@/$(sed -n 's/^VERSAO = "\(.*\)"/\1/p' server.py)/" | sed -e "/^@NOVIDADES@$/{r /dev/stdin" -e "d;}" /dev/fd/3 3<&0 < <(sed "s/^/# Novidade: /" novidades.txt) > ../instalar-mv-os.sh
