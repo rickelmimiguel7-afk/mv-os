@@ -1,3 +1,5 @@
-Uma frase nova na tela inicial toda vez que você abre ou recarrega o painel
-Ela sabe a hora, o dia da semana e as datas especiais, tipo Natal, Ano Novo, Carnaval e festa junina
-Em Ajustes, Aparência, você escolhe como quer ser chamado, ou volta a usar uma frase fixa
+Temas de época: o painel se enfeita sozinho no Natal, Ano Novo, Carnaval, festa junina e em mais dez datas
+No Natal tem fundo vermelho, neve caindo e juntando nos blocos, luzinhas piscando, pinheiros e um trenó que passa voando
+Um botão na tela inicial liga e desliga o tema na hora
+Em Ajustes, Aparência, dá pra experimentar qualquer tema fora da data e deixar fixo
+Toca nas luzinhas ou no desenho ao lado da frase pra soltar confete

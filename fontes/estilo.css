@@ -413,3 +413,37 @@ button,a,label,input,select{touch-action:manipulation;-webkit-tap-highlight-colo
 :is([data-efeitos=normal],[data-efeitos=completo]) .palavras span{animation:palavra .6s cubic-bezier(.2,.8,.3,1) both}
 :is([data-efeitos=normal],[data-efeitos=completo]) .simbolo{animation:nascer .8s cubic-bezier(.2,.8,.3,1.1) both}
 @media(max-width:780px){.saud{font-size:2.05rem;gap:11px;margin-bottom:12px}.saud.longa{font-size:1.75rem}}
+
+/* temas de epoca */
+#ceu,#cena{position:fixed;pointer-events:none;z-index:-1}
+#ceu{inset:0;width:100%;height:100%}#ceu.frente{z-index:11}
+#cena{left:0;right:0;bottom:0;width:100%;height:clamp(110px,21vh,190px);opacity:.42}
+[data-epoca=natal] #cena{opacity:.3}
+[data-modo=claro] #cena{opacity:.5!important}
+#varal{position:absolute;top:0;left:0;z-index:1;pointer-events:none;overflow:visible}
+#varal .pende{pointer-events:auto;cursor:pointer}
+.brilho{opacity:.2}
+.marca{position:relative}.chapeu{position:absolute;left:10px;top:-17px;width:26px!important;height:23px;transform:rotate(-9deg);pointer-events:none}
+.epoca{display:inline-flex;align-items:center;gap:8px;margin-top:12px;min-height:36px;padding:5px 14px 5px 11px;border-radius:99px;border:1px solid rgb(var(--t)/.22);background:rgb(var(--t)/.1);font-size:.9rem}
+.epoca svg{width:18px;height:18px;color:var(--luz)}.epoca:hover{background:rgb(var(--t)/.2)}
+.epoca[aria-pressed=true]{background:rgb(var(--t)/.2);border-color:var(--luz)}
+[data-modo=claro] .epoca svg{filter:brightness(.62) saturate(1.5)}
+[data-epoca] .simbolo{cursor:pointer}
+.navegando #varal,.navegando #cena,.navegando #ceu,body:has(#painel[hidden]) .chapeu{display:none}
+[data-epoca] .vidro{-webkit-backdrop-filter:none;backdrop-filter:none}
+[data-epoca]:not(.navegando) #painel{padding-top:46px}
+@media(min-width:781px){[data-epoca]:not(.navegando):not([data-menu=baixo]) #menu{top:46px;height:calc(100dvh - 64px)}}
+@media(max-width:780px){
+ [data-epoca]:not(.navegando) #painel,[data-epoca][data-menu=baixo]:not(.navegando) #painel{padding-top:calc(44px + var(--topo))}
+ #varal{top:var(--topo)}#cena{bottom:calc(58px + var(--pe));height:110px}}
+/* neve juntando em cima dos blocos */
+[data-epoca=natal] .quadro{position:relative}
+[data-epoca=natal] .quadro::after{content:"";position:absolute;left:14px;right:14px;top:-8px;height:14px;pointer-events:none;background:radial-gradient(ellipse 27px 9px at 50% 9px,#fff 96%,transparent) 0 0/44px 14px repeat-x,radial-gradient(ellipse 20px 8px at 50% 8px,#e9f1fa 96%,transparent) 21px 0/61px 14px repeat-x;-webkit-mask:linear-gradient(90deg,transparent,#000 26px calc(100% - 26px),transparent);mask:linear-gradient(90deg,transparent,#000 26px calc(100% - 26px),transparent)}
+[data-modo=claro][data-epoca=natal] .quadro::after{filter:drop-shadow(0 1px 1px #0003)}
+:is([data-efeitos=normal],[data-efeitos=completo]) :is(.lampada,.brilho){animation:piscar 2.4s steps(3,jump-none) infinite alternate}
+.lampada.g1,.brilho.g1{animation-delay:-.8s!important}.lampada.g2,.brilho.g2{animation-delay:-1.6s!important}
+@keyframes piscar{50%{opacity:var(--ap,.45)}}.brilho{--ap:.05}
+@media(hover:hover){.pende:hover .mexe{transform:rotate(12deg)}.mexe{transition:transform .25s}}
+.quadros .quadro::after{display:none}
+[data-epoca] #menu{padding-top:24px}
+@media(min-width:1000px){.heroi{flex-wrap:nowrap}.heroi>:first-child{flex:1 1 0;min-width:0}.saud{width:max-content;max-width:calc(100vw - 350px)}}
