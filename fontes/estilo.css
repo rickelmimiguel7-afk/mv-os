@@ -276,3 +276,27 @@ dialog[open],dialog[open]::backdrop,#envios{animation:surgir .18s ease-out}
 .lad{font-weight:600}
 [data-modo=claro] .faisca{filter:brightness(.55) saturate(1.8)}
 [data-modo=claro] .ponto:not(.ok),[data-modo=claro] .estado.ruim::before{background:#c2452c}
+
+/* navegador */
+#navegador{height:calc(100dvh - 36px);position:sticky;top:18px;display:flex;flex-direction:column;overflow:hidden;min-width:0}
+#barraNav{display:flex;align-items:center;gap:8px;padding:8px 8px 8px 10px;border-bottom:1px solid rgb(var(--t)/.14)}
+.abasnav{display:flex;gap:4px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
+.abanav{display:flex;align-items:center;border-radius:11px;flex:0 1 200px;min-width:112px}
+.abanav:hover{background:rgb(var(--t)/.08)}.abanav.on{background:rgb(var(--t)/.18)}
+.abanav a{display:flex;align-items:center;gap:9px;flex:1;min-width:0;padding:6px 4px 6px 8px;color:inherit;text-decoration:none;border-radius:11px}
+.abanav a span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.abanav button{border:0;background:none;width:30px;height:30px;margin-right:4px;border-radius:8px;display:grid;place-items:center;flex:none}.abanav button:hover{background:rgb(var(--t)/.18)}.abanav button svg{width:15px;height:15px}
+.abanav .lad,#abertos .lad{width:26px;height:26px;border-radius:7px}.abanav .lad svg,#abertos .lad svg{width:15px;height:15px}
+.ferramentas{display:flex;flex:none}.ferramentas .botao{padding:8px 10px}.ferramentas [aria-pressed=true]{background:rgb(var(--t)/.2)}
+#quadros{position:relative;flex:1;min-height:0}
+#quadros iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff;transition:opacity .25s;color-scheme:light}
+.abrindo{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:18px;text-align:center;padding:24px}
+.gira{width:34px;height:34px;border-radius:50%;border:3px solid rgb(var(--t)/.2);border-top-color:var(--luz);animation:girar .9s linear infinite}
+@keyframes girar{to{transform:rotate(1turn)}}
+#abertos{display:grid;gap:4px;margin-top:18px;overflow-y:auto;min-height:0}#abertos p{padding:0 12px 4px;font-size:.87rem;color:rgb(var(--t)/.8)}
+#abertos a{display:flex;align-items:center;gap:11px;padding:7px 10px;border-radius:12px;color:inherit;text-decoration:none}#abertos a:hover{background:rgb(var(--t)/.08)}#abertos [aria-current]{background:rgb(var(--t)/.17);font-weight:600}
+.cheia #painel{display:block;padding:0;max-width:none}.cheia #menu{display:none}.cheia #navegador{height:100dvh;top:0;border-radius:0;border:0}
+[data-menu=baixo] #navegador{height:calc(100dvh - 118px)}[data-menu=baixo].cheia #navegador{height:100dvh}
+[data-menu=baixo] #abertos{display:none}
+@media(max-width:780px){#abertos{display:none}.navegando #painel{padding:0}#navegador,[data-menu=baixo] #navegador{height:calc(100dvh - 86px);top:0;border-radius:0;border:0}.cheia #navegador,[data-menu=baixo].cheia #navegador{height:100dvh}
+ .abanav{min-width:52px}.abanav:not(.on) a span:last-child,.abanav:not(.on) button{display:none}.ferramentas .botao{padding:8px 7px}}

@@ -4,7 +4,10 @@ import base64, collections, getpass, hashlib, hmac, http.client, json, mimetypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-VERSAO = "1.2.0"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import janela
+
+VERSAO = "1.3.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
@@ -943,7 +946,7 @@ def estado_dono():
 
 # Tudo que um membro pode usar. O que nao esta aqui e so do dono.
 LIVRES = {"/api/" + r for r in ("estado inicio arquivos lixeira enviar papel pasta renomear mover excluir compartilhar buscar fotos texto "
-                                "compactar extrair tarefa visual senha sair").split()}
+                                "compactar extrair tarefa visual senha sair abrir").split()}
 
 
 class Painel(BaseHTTPRequestHandler):
@@ -962,7 +965,9 @@ class Painel(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", csp or "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; "
+        nome = re.sub(r":\d+$", "", self.headers.get("Host", "") if self.headers else "")
+        molduras = f"http://{nome}:*" if re.fullmatch(r"[A-Za-z0-9.\-]+|\[[0-9A-Fa-f:.]+\]", nome) else "'none'"
+        self.send_header("Content-Security-Policy", csp or f"frame-src {molduras}; default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; "
                          "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
         for k, v in extra:
             self.send_header(k, v)
@@ -1189,13 +1194,33 @@ class Painel(BaseHTTPRequestHandler):
                 "/api/rede": self.rede, "/api/energia": self.energia, "/api/compartilhar": self.compartilhar,
                 "/api/contas": self.contas, "/api/texto": gravar_texto, "/api/extrair": lambda d: extrair(d.get("p")),
                 "/api/compactar": lambda d: compactar(self.lista_de(d), d.get("pasta")), "/api/baixar-link": lambda d: baixar_link(d.get("url"), d.get("p")),
-                "/api/tarefa": self.dispensar, "/api/servico": self.servico, "/api/links/criar": self.criar_link,
+                "/api/tarefa": self.dispensar, "/api/abrir": self.abrir, "/api/servico": self.servico, "/api/links/criar": self.criar_link,
                 "/api/links/remover": self.remover_link, "/api/pasta": self.pasta, "/api/renomear": self.renomear, "/api/mover": self.mover,
                 "/api/excluir": self.excluir, "/api/lixeira": self.lixeira, "/api/app": self.app, "/api/instalar": self.instalar,
                 "/api/medir": lambda d: tamanhos.ver(True), "/api/limpar": lambda d: {"texto": ajudante("limpar").strip()}}.get(rota)
         if not acao:
             raise Erro("Não encontrado", 404)
         self.enviar(acao(d) or {"ok": True})
+
+    def abrir(self, d):
+        """Prepara um app do servidor pra abrir dentro do painel."""
+        i = str(d.get("id", ""))
+        if i == "crafty" and not usuario():
+            porta, seguro = SERVICOS["crafty"]["porta"], True
+        elif i == "nextcloud":
+            porta, seguro = SERVICOS["nextcloud"]["porta"], False
+        else:
+            a = next((a for a in apps.ver() if a["id"] == i and a["estado"] == "running"), None)
+            if not a:
+                raise Erro("Esse app não está funcionando agora.", 404)
+            porta, seguro = a["porta"], False
+        try:
+            p = janela.abrir(porta, seguro, PORTA)
+        except OSError:
+            p = None
+        if not p:
+            raise Erro("Esse app não abre aqui dentro. Usa o botão de abrir em outra aba.")
+        return {"porta": p}
 
     def dispensar(self, d):
         with trava:

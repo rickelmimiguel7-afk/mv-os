@@ -7,9 +7,8 @@ cd "$(dirname "$0")"
 cat <<'TOPO'
 #!/usr/bin/env bash
 # MV OS @V@ - painel para Ubuntu Server
-# Novidade: Tela inicial nova, com desempenho ao vivo, arquivos recentes, fotos, espaço e backup
-# Novidade: Arquivos em lista ou em grade, com miniatura das fotos
-# Novidade: Ajustes, loja e monitor reorganizados, usando a tela toda
+# Novidade: Navegador próprio: o Crafty, o Nextcloud e os apps abrem dentro do MV OS
+# Novidade: Vários apps abertos ao mesmo tempo, com abas, tela cheia e atalho no menu
 #
 #   Instalar:      sudo bash instalar-mv-os.sh
 #   Atualizar pela rede:  sudo bash instalar-mv-os.sh --repo SEU-USUARIO/mv-os
@@ -87,7 +86,7 @@ mkdir -p "$PASTA"
 install -d -o liquidos -g liquidos -m 700 "$DADOS"
 install -d -o liquidos -g liquidos -m 755 "$RAIZ"
 TOPO
-for f in server.py ajudante.py catalogo.json index.html estilo.css app.js icone.b64; do
+for f in server.py janela.py ajudante.py catalogo.json index.html estilo.css app.js icone.b64; do
   echo "cat > \"\$PASTA/$f\" <<'FIM_MVOS_ARQUIVO'"; cat $f; echo FIM_MVOS_ARQUIVO
 done
 cat <<'BASE'
@@ -146,7 +145,7 @@ rm -rf "$PASTA.antigo"
 FIM_OK=sim
 prog 100 "Pronto"
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
-  echo "O firewall esta ligado. Libera o painel com: sudo ufw allow $PORTA/tcp"
+  echo "O firewall esta ligado. Libera o painel com: sudo ufw allow $PORTA/tcp && sudo ufw allow 20000:65535/tcp"
 fi
 echo
 echo "MV OS instalado! Abre no navegador:"

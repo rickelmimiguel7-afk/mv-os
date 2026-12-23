@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# MV OS 1.2.0 - painel para Ubuntu Server
-# Novidade: Tela inicial nova, com desempenho ao vivo, arquivos recentes, fotos, espaço e backup
-# Novidade: Arquivos em lista ou em grade, com miniatura das fotos
-# Novidade: Ajustes, loja e monitor reorganizados, usando a tela toda
+# MV OS 1.3.0 - painel para Ubuntu Server
+# Novidade: Navegador próprio: o Crafty, o Nextcloud e os apps abrem dentro do MV OS
+# Novidade: Vários apps abertos ao mesmo tempo, com abas, tela cheia e atalho no menu
 #
 #   Instalar:      sudo bash instalar-mv-os.sh
 #   Atualizar pela rede:  sudo bash instalar-mv-os.sh --repo SEU-USUARIO/mv-os
@@ -86,7 +85,10 @@ import base64, collections, getpass, hashlib, hmac, http.client, json, mimetypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-VERSAO = "1.2.0"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import janela
+
+VERSAO = "1.3.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
@@ -1025,7 +1027,7 @@ def estado_dono():
 
 # Tudo que um membro pode usar. O que nao esta aqui e so do dono.
 LIVRES = {"/api/" + r for r in ("estado inicio arquivos lixeira enviar papel pasta renomear mover excluir compartilhar buscar fotos texto "
-                                "compactar extrair tarefa visual senha sair").split()}
+                                "compactar extrair tarefa visual senha sair abrir").split()}
 
 
 class Painel(BaseHTTPRequestHandler):
@@ -1044,7 +1046,9 @@ class Painel(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", csp or "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; "
+        nome = re.sub(r":\d+$", "", self.headers.get("Host", "") if self.headers else "")
+        molduras = f"http://{nome}:*" if re.fullmatch(r"[A-Za-z0-9.\-]+|\[[0-9A-Fa-f:.]+\]", nome) else "'none'"
+        self.send_header("Content-Security-Policy", csp or f"frame-src {molduras}; default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; "
                          "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
         for k, v in extra:
             self.send_header(k, v)
@@ -1271,13 +1275,33 @@ class Painel(BaseHTTPRequestHandler):
                 "/api/rede": self.rede, "/api/energia": self.energia, "/api/compartilhar": self.compartilhar,
                 "/api/contas": self.contas, "/api/texto": gravar_texto, "/api/extrair": lambda d: extrair(d.get("p")),
                 "/api/compactar": lambda d: compactar(self.lista_de(d), d.get("pasta")), "/api/baixar-link": lambda d: baixar_link(d.get("url"), d.get("p")),
-                "/api/tarefa": self.dispensar, "/api/servico": self.servico, "/api/links/criar": self.criar_link,
+                "/api/tarefa": self.dispensar, "/api/abrir": self.abrir, "/api/servico": self.servico, "/api/links/criar": self.criar_link,
                 "/api/links/remover": self.remover_link, "/api/pasta": self.pasta, "/api/renomear": self.renomear, "/api/mover": self.mover,
                 "/api/excluir": self.excluir, "/api/lixeira": self.lixeira, "/api/app": self.app, "/api/instalar": self.instalar,
                 "/api/medir": lambda d: tamanhos.ver(True), "/api/limpar": lambda d: {"texto": ajudante("limpar").strip()}}.get(rota)
         if not acao:
             raise Erro("Não encontrado", 404)
         self.enviar(acao(d) or {"ok": True})
+
+    def abrir(self, d):
+        """Prepara um app do servidor pra abrir dentro do painel."""
+        i = str(d.get("id", ""))
+        if i == "crafty" and not usuario():
+            porta, seguro = SERVICOS["crafty"]["porta"], True
+        elif i == "nextcloud":
+            porta, seguro = SERVICOS["nextcloud"]["porta"], False
+        else:
+            a = next((a for a in apps.ver() if a["id"] == i and a["estado"] == "running"), None)
+            if not a:
+                raise Erro("Esse app não está funcionando agora.", 404)
+            porta, seguro = a["porta"], False
+        try:
+            p = janela.abrir(porta, seguro, PORTA)
+        except OSError:
+            p = None
+        if not p:
+            raise Erro("Esse app não abre aqui dentro. Usa o botão de abrir em outra aba.")
+        return {"porta": p}
 
     def dispensar(self, d):
         with trava:
@@ -1582,6 +1606,271 @@ if __name__ == "__main__":
     threading.Thread(target=copia.rodar, daemon=True).start()
     ThreadingHTTPServer.daemon_threads = True
     ThreadingHTTPServer(("0.0.0.0", PORTA), Painel).serve_forever()
+FIM_MVOS_ARQUIVO
+cat > "$PASTA/janela.py" <<'FIM_MVOS_ARQUIVO'
+"""Ponte do navegador do MV OS.
+
+Crafty, Nextcloud e varios apps pedem pro navegador nunca abrir a pagina deles dentro de outra.
+Cada app ganha aqui uma porta propria (20000 + porta dele) que repassa tudo e troca so esse pedido:
+passa a valer "so dentro do painel do MV OS". O login continua sendo o do proprio app."""
+import re
+import select
+import socket
+import ssl
+import threading
+
+BASE_PORTA = 20000
+PREFIXO = "mvjan_"  # o Crafty marca os cookies como "so https", e eles brigariam com os da ponte
+LIMITE = 65536
+
+# Faz a pagina do Crafty (feita pra https) funcionar pela ponte, que e http
+CALCO = b"""<script>(()=>{const p="mvjan_",d=Object.getOwnPropertyDescriptor(Document.prototype,"cookie");
+Object.defineProperty(document,"cookie",{configurable:true,get(){return d.get.call(document).split("; ").filter(c=>c.startsWith(p)).map(c=>c.slice(p.length)).join("; ")},
+set(v){d.set.call(document,p+String(v).replace(/;\\s*secure/ig,"").replace(/samesite=none/ig,"SameSite=Lax"))}});
+const W=window.WebSocket;window.WebSocket=new Proxy(W,{construct(T,a){const u=String(a[0]);if(u.startsWith("wss://"+location.host))a=["ws"+u.slice(3),...a.slice(1)];return Reflect.construct(T,a)}})})()</script>"""
+
+
+def ler_cabeca(s, resto=b""):
+    while b"\r\n\r\n" not in resto:
+        if len(resto) > LIMITE:
+            raise ValueError
+        b = s.recv(16384)
+        if not b:
+            raise ConnectionError
+        resto += b
+    cabeca, _, corpo = resto.partition(b"\r\n\r\n")
+    linhas = cabeca.decode("latin-1").split("\r\n")
+    return linhas[0], [tuple(x.strip() for x in l.split(":", 1)) for l in linhas[1:] if ":" in l], corpo
+
+
+def valor(cab, nome):
+    return next((v for k, v in cab if k.lower() == nome), "")
+
+
+def montar(linha, cab):
+    return (linha + "\r\n" + "".join(f"{k}: {v}\r\n" for k, v in cab) + "\r\n").encode("latin-1")
+
+
+def limpar_csp(v):
+    fora = ("frame-ancestors", "upgrade-insecure-requests", "block-all-mixed-content")
+    return "; ".join(d.strip() for d in v.split(";") if d.strip() and not d.strip().lower().startswith(fora))
+
+
+def trocar_cookie(v, seguro):
+    v = re.sub(r";\s*secure(?=;|$)", "", v, flags=re.I)
+    v = re.sub(r"samesite=none", "SameSite=Lax", v, flags=re.I)
+    return (PREFIXO if seguro else "") + v
+
+
+def pegar(s):
+    """Le sem travar. None quer dizer que ainda nao tem dado (o https manda avisos proprios no meio)."""
+    if not isinstance(s, ssl.SSLSocket):
+        return s.recv(65536)
+    espera = s.gettimeout()
+    s.settimeout(0)
+    try:
+        return s.recv(65536)
+    except (ssl.SSLWantReadError, ssl.SSLWantWriteError):
+        return None
+    finally:
+        s.settimeout(espera)
+
+
+def passar(a, b):
+    """Leva os dados nos dois sentidos ate um lado fechar."""
+    outro = {a: b, b: a}
+    while True:
+        prontos = [s for s in (a, b) if isinstance(s, ssl.SSLSocket) and s.pending()]
+        if not prontos:
+            prontos, _, _ = select.select([a, b], [], [], 300)
+        if not prontos:
+            return
+        for s in prontos:
+            d = pegar(s)
+            if d is None:
+                continue
+            if not d:
+                return
+            outro[s].sendall(d)
+
+
+def ler_corpo(s, cab, corpo, limite=8_000_000):
+    """Corpo inteiro de uma pagina, juntando os pedacos se vier em partes."""
+    def mais():
+        nonlocal corpo
+        b = s.recv(65536)
+        if not b:
+            return False
+        corpo += b
+        if len(corpo) > limite:
+            raise ValueError
+        return True
+    if "chunked" in valor(cab, "transfer-encoding").lower():
+        saida = b""
+        while True:
+            while b"\r\n" not in corpo:
+                if not mais():
+                    return saida
+            t, _, corpo = corpo.partition(b"\r\n")
+            n = int(t.split(b";")[0], 16)
+            if n == 0:
+                return saida
+            while len(corpo) < n + 2:
+                if not mais():
+                    return saida + corpo
+            saida, corpo = saida + corpo[:n], corpo[n + 2:]
+    n = valor(cab, "content-length")
+    while (len(corpo) < int(n)) if n.isdigit() else True:
+        if not mais():
+            break
+    return corpo
+
+
+class Ponte:
+    def __init__(self, porta, seguro, painel):
+        self.alvo, self.seguro, self.painel = porta, seguro, painel
+        self.porta = BASE_PORTA + porta
+        self.escuta = socket.create_server(("0.0.0.0", self.porta), backlog=64)
+        self.vagas = threading.BoundedSemaphore(120)
+        threading.Thread(target=self._aceitar, daemon=True).start()
+
+    def _aceitar(self):
+        while True:
+            try:
+                c, _ = self.escuta.accept()
+            except OSError:
+                return
+            if not self.vagas.acquire(blocking=False):
+                c.close()
+                continue
+            threading.Thread(target=self._atender, args=(c,), daemon=True).start()
+
+    def _ligar(self):
+        s = socket.create_connection(("127.0.0.1", self.alvo), timeout=10)
+        s.settimeout(300)
+        if self.seguro:  # certificado proprio do Crafty; a conversa nao sai deste computador
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            s = ctx.wrap_socket(s, server_hostname="localhost")
+        return s
+
+    def _atender(self, c):
+        s = None
+        try:
+            c.settimeout(60)
+            linha, cab, corpo = ler_cabeca(c)
+            c.settimeout(300)
+            host = valor(cab, "host")
+            nome = re.sub(r":\d+$", "", host)
+            if not re.fullmatch(r"[A-Za-z0-9.\-]+|\[[0-9A-Fa-f:.]+\]", nome):
+                raise ValueError
+            try:
+                s = self._ligar()
+            except OSError:
+                return self._fora_do_ar(c, nome)
+            troca = "upgrade" in valor(cab, "connection").lower()
+            novo = []
+            for k, v in cab:
+                b = k.lower()
+                if b in ("connection", "keep-alive", "proxy-connection", "expect") or (b == "accept-encoding" and self.seguro):
+                    continue
+                if b == "cookie" and self.seguro:
+                    v = "; ".join(x[len(PREFIXO):] for x in v.split("; ") if x.startswith(PREFIXO))
+                    if not v:
+                        continue
+                novo.append((k, v))
+            novo.append(("Connection", "Upgrade" if troca else "close"))
+            s.sendall(montar(linha, novo) + corpo)
+            n = valor(cab, "content-length")
+            falta = int(n) - len(corpo) if n.isdigit() else float("inf") if valor(cab, "transfer-encoding") else 0
+            if falta > 0 and valor(cab, "expect"):
+                c.sendall(b"HTTP/1.1 100 Continue\r\n\r\n")
+            sobra = b"" if troca else self._subir(c, s, falta)
+            self._responder(c, s, nome, host, linha.split(" ")[0], sobra)
+        except (OSError, ValueError, ConnectionError):
+            pass
+        finally:
+            for x in (s, c):
+                try:
+                    x and x.close()
+                except OSError:
+                    pass
+            self.vagas.release()
+
+    @staticmethod
+    def _subir(c, s, falta):
+        """Repassa o que o navegador envia, ate acabar ou o app responder antes."""
+        while falta > 0:
+            prontos = [s] if isinstance(s, ssl.SSLSocket) and s.pending() else select.select([c, s], [], [], 300)[0]
+            if not prontos:
+                raise ConnectionError
+            if s in prontos:
+                d = pegar(s)
+                if d is not None:
+                    return d
+            if c in prontos:
+                d = c.recv(65536)
+                if not d:
+                    raise ConnectionError
+                s.sendall(d)
+                falta -= len(d)
+        return b""
+
+    def _responder(self, c, s, nome, host, metodo, sobra):
+        while True:
+            linha, cab, corpo = ler_cabeca(s, sobra)
+            status = int(linha.split(" ")[1])
+            if status >= 200 or status == 101:
+                break
+            sobra = corpo
+        if status == 101:
+            c.sendall(montar(linha, cab) + corpo)
+            return passar(c, s)
+        novo = []
+        for k, v in cab:
+            b = k.lower()
+            if b in ("x-frame-options", "strict-transport-security", "connection", "keep-alive", "alt-svc", "cross-origin-opener-policy"):
+                continue
+            if b.startswith("content-security-policy"):
+                v = "" if self.seguro else limpar_csp(v)
+                if not v:
+                    continue
+            elif b == "set-cookie":
+                v = trocar_cookie(v, self.seguro)
+            elif b == "location":
+                v = re.sub(rf"^https?://{re.escape(nome)}(:({self.alvo}|{self.porta}))?(?=/|$)", "http://" + host, v, flags=re.I)
+            novo.append((k, v))
+        novo += [("Content-Security-Policy", f"frame-ancestors http://{nome}:{self.painel}"), ("Connection", "close")]
+        pagina = self.seguro and metodo == "GET" and valor(cab, "content-type").lower().startswith("text/html") and not valor(cab, "content-encoding")
+        if pagina and status not in (204, 304):
+            corpo = ler_corpo(s, cab, corpo)
+            m = re.search(rb"<head[^>]*>", corpo[:20000], re.I)
+            i = m.end() if m else 0
+            corpo = corpo[:i] + CALCO + corpo[i:]
+            novo = [(k, v) for k, v in novo if k.lower() not in ("content-length", "transfer-encoding", "etag")] + [("Content-Length", str(len(corpo)))]
+            return c.sendall(montar(linha, novo) + corpo)
+        c.sendall(montar(linha, novo) + corpo)
+        passar(c, s)
+
+    def _fora_do_ar(self, c, nome):
+        corpo = ("<!DOCTYPE html><meta charset=utf-8><meta http-equiv=refresh content=5><style>body{font:17px system-ui;color:#dfe9ea;background:#0b2228;display:grid;"
+                 "place-content:center;text-align:center;height:100vh;margin:0}</style><p>Esse app está parado ou ainda está ligando.<br>Vou tentar de novo sozinho.</p>").encode()
+        c.sendall(montar("HTTP/1.1 502 Bad Gateway", [("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(corpo))),
+                         ("Content-Security-Policy", f"frame-ancestors http://{nome}:{self.painel}"), ("Connection", "close")]) + corpo)
+
+
+pontes, trava = {}, threading.Lock()
+
+
+def abrir(porta, seguro, painel):
+    """Liga a ponte de um app na primeira vez que ele e aberto. Devolve a porta dela."""
+    if not 1 <= porta <= 45000:
+        return None
+    with trava:
+        if porta not in pontes:
+            pontes[porta] = Ponte(porta, seguro, painel)
+        return pontes[porta].porta
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/ajudante.py" <<'FIM_MVOS_ARQUIVO'
 #!/usr/bin/python3 -IXutf8
@@ -2165,9 +2454,11 @@ cat > "$PASTA/index.html" <<'FIM_MVOS_ARQUIVO'
   <nav id="menu" class="vidro" aria-label="Seções">
     <div class="marca"><svg viewBox="0 0 26 26" fill="none" aria-hidden="true"><circle cx="13" cy="13" r="12" stroke="currentColor" stroke-width="1.6"/><path d="M5 17.500V9l4 5.500L13 9v8.500M14.500 9l3.300 8.500L21 9" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round"/></svg><b id="marca">MV OS</b></div>
     <div id="secoes"></div>
+    <div id="abertos"></div>
     <p id="maquina"></p>
   </nav>
   <main id="conteudo" tabindex="-1"></main>
+  <section id="navegador" class="vidro" aria-label="Navegador" hidden><div id="barraNav"></div><div id="quadros"></div></section>
 </div>
 <div id="envios" class="solido" hidden></div>
 <dialog id="caixa"></dialog>
@@ -2458,6 +2749,30 @@ dialog[open],dialog[open]::backdrop,#envios{animation:surgir .18s ease-out}
 .lad{font-weight:600}
 [data-modo=claro] .faisca{filter:brightness(.55) saturate(1.8)}
 [data-modo=claro] .ponto:not(.ok),[data-modo=claro] .estado.ruim::before{background:#c2452c}
+
+/* navegador */
+#navegador{height:calc(100dvh - 36px);position:sticky;top:18px;display:flex;flex-direction:column;overflow:hidden;min-width:0}
+#barraNav{display:flex;align-items:center;gap:8px;padding:8px 8px 8px 10px;border-bottom:1px solid rgb(var(--t)/.14)}
+.abasnav{display:flex;gap:4px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
+.abanav{display:flex;align-items:center;border-radius:11px;flex:0 1 200px;min-width:112px}
+.abanav:hover{background:rgb(var(--t)/.08)}.abanav.on{background:rgb(var(--t)/.18)}
+.abanav a{display:flex;align-items:center;gap:9px;flex:1;min-width:0;padding:6px 4px 6px 8px;color:inherit;text-decoration:none;border-radius:11px}
+.abanav a span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.abanav button{border:0;background:none;width:30px;height:30px;margin-right:4px;border-radius:8px;display:grid;place-items:center;flex:none}.abanav button:hover{background:rgb(var(--t)/.18)}.abanav button svg{width:15px;height:15px}
+.abanav .lad,#abertos .lad{width:26px;height:26px;border-radius:7px}.abanav .lad svg,#abertos .lad svg{width:15px;height:15px}
+.ferramentas{display:flex;flex:none}.ferramentas .botao{padding:8px 10px}.ferramentas [aria-pressed=true]{background:rgb(var(--t)/.2)}
+#quadros{position:relative;flex:1;min-height:0}
+#quadros iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff;transition:opacity .25s;color-scheme:light}
+.abrindo{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:18px;text-align:center;padding:24px}
+.gira{width:34px;height:34px;border-radius:50%;border:3px solid rgb(var(--t)/.2);border-top-color:var(--luz);animation:girar .9s linear infinite}
+@keyframes girar{to{transform:rotate(1turn)}}
+#abertos{display:grid;gap:4px;margin-top:18px;overflow-y:auto;min-height:0}#abertos p{padding:0 12px 4px;font-size:.87rem;color:rgb(var(--t)/.8)}
+#abertos a{display:flex;align-items:center;gap:11px;padding:7px 10px;border-radius:12px;color:inherit;text-decoration:none}#abertos a:hover{background:rgb(var(--t)/.08)}#abertos [aria-current]{background:rgb(var(--t)/.17);font-weight:600}
+.cheia #painel{display:block;padding:0;max-width:none}.cheia #menu{display:none}.cheia #navegador{height:100dvh;top:0;border-radius:0;border:0}
+[data-menu=baixo] #navegador{height:calc(100dvh - 118px)}[data-menu=baixo].cheia #navegador{height:100dvh}
+[data-menu=baixo] #abertos{display:none}
+@media(max-width:780px){#abertos{display:none}.navegando #painel{padding:0}#navegador,[data-menu=baixo] #navegador{height:calc(100dvh - 86px);top:0;border-radius:0;border:0}.cheia #navegador,[data-menu=baixo].cheia #navegador{height:100dvh}
+ .abanav{min-width:52px}.abanav:not(.on) a span:last-child,.abanav:not(.on) button{display:none}.ferramentas .botao{padding:8px 7px}}
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/app.js" <<'FIM_MVOS_ARQUIVO'
 "use strict";
@@ -2476,6 +2791,7 @@ const D={
  cubo:'<path d="m12 3 8 4.500v9L12 21l-8-4.500v-9ZM4 7.500l8 4.500 8-4.500M12 12v9"/>',nuvem:'<path d="M7 18.500a4.500 4.500 0 0 1-.500-9A6 6 0 0 1 18 9.500a4.500 4.500 0 0 1-.500 9Z"/>',
  livro:'<path d="M12 6.500C10 5 7 4.500 4 5v13c3-.500 6 0 8 1.500 2-1.500 5-2 8-1.500V5c-3-.500-6 0-8 1.500ZM12 6.500v13"/>',jornal:'<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M7.500 9h5v4h-5ZM15 9h2M15 13h2M7.500 16h9.500"/>',
  fone:'<path d="M4.500 14v-2a7.500 7.500 0 0 1 15 0v2"/><rect x="3.500" y="13.500" width="4" height="6" rx="1.500"/><rect x="16.500" y="13.500" width="4" height="6" rx="1.500"/>',ramo:'<circle cx="7" cy="6" r="2"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="8" r="2"/><path d="M7 8v8M17 10c0 4-6 3-9.500 6.500"/>',
+ recarregar:'<path d="M19.500 12a7.500 7.500 0 1 1-2.300-5.400M19.500 4v4h-4"/>',cheia:'<path d="M4.500 9V4.500H9M15 4.500h4.500V9M19.500 15v4.500H15M9 19.500H4.500V15"/>',fora:'<path d="M13.500 4.500h6v6M19.500 4.500 11 13M17 14v4.500a1 1 0 0 1-1 1H5.500a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1H10"/>',volta:'<path d="M19 12H5.500M11 6l-6 6 6 6"/>',fechar:'<path d="m6.500 6.500 11 11M17.500 6.500l-11 11"/>',
  seta:'<path d="m9 6 6 6-6 6"/>',escudo:'<path d="M12 3.500 19 6v5.500c0 4.500-3 7.500-7 9-4-1.500-7-4.500-7-9V6ZM9 12l2.200 2.200L15.500 10"/>',cpu:'<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3.500V7M14 3.500V7M10 17v3.500M14 17v3.500M3.500 10H7M3.500 14H7M17 10h3.500M17 14h3.500"/>',ram:'<rect x="3.500" y="7.500" width="17" height="9" rx="1.500"/><path d="M7.500 10.500v3M12 10.500v3M16.500 10.500v3M6 16.500V19M12 16.500V19M18 16.500V19"/>',rede:'<path d="M8 19V6M4.500 9.500 8 6l3.500 3.500M16 5v13M12.500 14.500 16 18l3.500-3.500"/>',relogio:'<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>',pessoa:'<circle cx="12" cy="8.500" r="3.500"/><path d="M5 19.500c.500-3.500 3.500-5 7-5s6.500 1.500 7 5"/>',energia:'<path d="M12 4v8M7.500 6.800a7.500 7.500 0 1 0 9 0"/>',pincel:'<path d="M12 3.500a8.500 8.500 0 1 0 0 17c1.500 0 2-1 1.500-2-.700-1.500.200-2.700 1.800-2.700H17a3.500 3.500 0 0 0 3.500-3.500c0-5-4-8.800-8.500-8.800ZM8 11h.01M11 7.500h.01M15.500 8.500h.01"/>',grade:'<rect x="4" y="4" width="7" height="7" rx="1.500"/><rect x="13" y="4" width="7" height="7" rx="1.500"/><rect x="4" y="13" width="7" height="7" rx="1.500"/><rect x="13" y="13" width="7" height="7" rx="1.500"/>',lista:'<path d="M8.500 6.500H20M8.500 12H20M8.500 17.500H20M4.500 6.500h.01M4.500 12h.01M4.500 17.500h.01"/>',
  lapis:'<path d="m5 19 1-4L16 5l3 3L9 18ZM14 7l3 3"/>',chave:'<path d="M14.500 6.500a4 4 0 0 0-5 5L4 17l3 3 5.500-5.500a4 4 0 0 0 5-5L15 12l-3-3Z"/>',pulso:'<path d="M3 12h4l2.500-6 4.500 12 2.500-6H21"/>'};
 D.filme=D["Vídeos"];D.nota=D["Músicas"];D.papel=D.Documentos;D.Pasta=D.pasta;
@@ -2492,7 +2808,7 @@ function aplicar(v,papel){
  for(const k in p){if(["--a","--b","--c"].includes(k)&&v.fundo!=="cores")st.removeProperty(k);else st.setProperty(k,p[k])}
  if(papel!==undefined){papelUrl=papel;papel?st.setProperty("--papel",`url("${papel}")`):st.removeProperty("--papel")}
  $("marca").textContent=$("tituloLogin").textContent=v.nome;titulo();mem.por("visual",JSON.stringify({...v,fundo:v.fundo==="papel"?"noite":v.fundo}))}
-const titulo=()=>document.title=vista?`${SECOES.find(x=>x[0]===vista)[1]} · ${V.nome}`:V.nome||"MV OS";
+const titulo=()=>document.title=vista?`${vista==="abrir"?janelas.find(j=>j.id===atual)?.nome||"App":SECOES.find(x=>x[0]===vista)[1]} · ${V.nome}`:V.nome||"MV OS";
 
 const tam=b=>{const u=["B","KB","MB","GB","TB"];let i=0;while(b>=1024&&i<4){b/=1024;i++}return b.toLocaleString("pt-BR",{maximumFractionDigits:i>1&&b<100?1:0})+" "+u[i]};
 const tempo=s=>{const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?`${d} d ${h} h`:h?`${h} h ${m} min`:`${m} min`};
@@ -2526,13 +2842,14 @@ const campo=(rot,p={})=>{const i=el(p.linhas?"textarea":"input",p.linhas?{rows:p
 const SECOES=[["inicio","Início","inicio"],["arquivos","Arquivos","pasta"],["fotos","Fotos","Fotos"],["apps","Apps","loja"],["monitor","Monitor","pulso"],["ajustes","Ajustes","ajustes"]];
 const SO_DONO=["apps","monitor"],membro=()=>!!E?.conta;
 function montarMenu(){$("secoes").replaceChildren(...SECOES.filter(s=>!membro()||!SO_DONO.includes(s[0])).map(([k,n,i])=>el("a",{href:"#"+k,"data-k":k},ic(i),n)))}
-const rota=()=>{const[k,...r]=location.hash.slice(1).split("/");return[SECOES.some(s=>s[0]===k)&&!(membro()&&SO_DONO.includes(k))?k:"inicio",r.map(x=>{try{return decodeURIComponent(x)}catch{return x}}).join("/")]};
+const rota=()=>{const[k,...r]=location.hash.slice(1).split("/");if(k==="abrir")return["abrir",r[0]||""];return[SECOES.some(s=>s[0]===k)&&!(membro()&&SO_DONO.includes(k))?k:"inicio",r.map(x=>{try{return decodeURIComponent(x)}catch{return x}}).join("/")]};
 const irPara=p=>location.hash="arquivos"+(p?"/"+p.split("/").map(encodeURIComponent).join("/"):"");
 async function mostrar(){
  if($("painel").hidden)return;const[k,r]=rota();vista=k;editando=false;chaves={};chegando=true;
+ $("navegador").hidden=k!=="abrir";$("conteudo").hidden=k==="abrir";document.documentElement.classList.toggle("navegando",k==="abrir");if(k!=="abrir"){cheia(false);pintarAbertos()}
  document.querySelectorAll("#secoes a").forEach(a=>a.dataset.k===k?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"));
  titulo();
- await tentar(()=>({inicio:verInicio,arquivos:()=>verArquivos(r),apps:verApps,fotos:verFotos,monitor:verMonitor,ajustes:verAjustes})[k]())}
+ await tentar(()=>({inicio:verInicio,abrir:()=>verJanela(r),arquivos:()=>verArquivos(r),apps:verApps,fotos:verFotos,monitor:verMonitor,ajustes:verAjustes})[k]())}
 window.onhashchange=mostrar;
 try{const v=JSON.parse(mem.ler("visual"));if(v)aplicar(v)}catch{}
 let chegando=false;
@@ -2556,7 +2873,7 @@ function redesenhar(id,dados,f){const c=JSON.stringify(dados);if(!$(id)||chaves[
 
 /* inicio */
 const endereco=p=>`http://${location.hostname}:${p}`;
-const FIXOS=[{nome:"Crafty",url:`https://${location.hostname}:8443/panel/dashboard`,icone:"cubo",cor:"#4a5a63"},{nome:"Nextcloud",url:`http://${location.hostname}`,icone:"nuvem",cor:"#1b679c"}];
+const FIXOS=[{jan:"crafty",ini:"/panel/dashboard",nome:"Crafty",url:`https://${location.hostname}:8443/panel/dashboard`,icone:"cubo",cor:"#4a5a63"},{jan:"nextcloud",ini:"/",nome:"Nextcloud",url:`http://${location.hostname}`,icone:"nuvem",cor:"#1b679c"}];
 const icone=(a,p)=>el("div.icone"+(p?".p":""),{style:a.cor?{background:a.cor}:{}},a.icone?ic(a.icone):a.simbolo||[...a.nome][0].toUpperCase());
 const chaveApp=a=>a.id?(a.url?"l-":"a-")+a.id:"f-"+a.nome.toLowerCase();
 let chaveInicio="";
@@ -2588,7 +2905,7 @@ function verInicio(){
  pintar();carregarCasa()}
 async function carregarCasa(){casaQuando=Date.now();try{const c=await api("inicio");casa=c;if(c.passado&&vivo.length<5)vivo=c.passado.map(p=>p.slice(1));if(vista==="inicio")pintar()}catch{}}
 function listaApps(){
- const l=[...FIXOS.filter(a=>!membro()||a.nome==="Nextcloud").map(a=>({...a,ir:a.url})),...E.apps.map(a=>({...a,ir:a.estado==="running"?endereco(a.porta):"#apps",off:a.estado!=="running"})),...E.links.map(a=>({...a,ir:a.url,link:true}))].map(a=>({...a,k:chaveApp(a)}));
+ const l=[...FIXOS.filter(a=>!membro()||a.nome==="Nextcloud").map(a=>({...a,ir:a.url})),...E.apps.map(a=>({...a,jan:a.id,ini:"/",url2:endereco(a.porta),ir:a.estado==="running"?endereco(a.porta):"#apps",off:a.estado!=="running"})),...E.links.map(a=>({...a,ir:a.url,link:true}))].map(a=>({...a,k:chaveApp(a)}));
  const o=k=>{const i=V.ordem.indexOf(k);return i<0?999:i};return l.sort((x,y)=>o(x.k)-o(y.k))}
 async function salvarVisual(d,refazer=true){const r=await tentar(()=>api("visual",d));if(r){E.visual=r.visual;aplicar(r.visual);if(refazer)pintar()}return r}
 async function andar(k,passo){const ks=listaApps().map(a=>a.k),vis=ks.filter(x=>!V.ocultos.includes(x)||editando),i=vis.indexOf(k),j=i+passo;if(j<0||j>=vis.length)return;
@@ -2632,11 +2949,42 @@ function pintarInicio(){
     el("button",{"aria-label":"Mover "+a.nome+" pra frente",onclick:()=>andar(a.k,1)},"→")));return c}),
   !membro()&&el("div.app",{},el("button",{onclick:novoLink},el("div.icone",{},ic("mais")),"Atalho"))]);
  redesenhar("servicos",[e.servicos,[...ocupado]],()=>e.servicos.map(s=>{const o=ocupado.has(s.id);return el("div.item",{},el("i.ponto"+(s.ok&&!o?".ok":"")),el("div.nome",{},s.nome,el("small",{},o?"Reiniciando…":s.ok?"Funcionando":"Parado")),s.reinicia&&el("button.botao",{disabled:o,"aria-label":"Reiniciar "+s.nome,onclick:()=>reiniciar(s)},"Reiniciar"))}))}
-function atalho(a,url,off){const fora=!url.startsWith("#");return el("div.app"+(off?".off":""),{},el("a",{href:url,...(fora?{target:"_blank",rel:"noopener noreferrer"}:{})},icone(a),a.nome))}
+function atalho(a,url,off){const fora=!url.startsWith("#");if(a.jan&&fora&&a.porta!==undefined||a.jan&&fora&&!a.id)return el("div.app"+(off?".off":""),{},el("a",{href:"#abrir/"+a.jan},icone(a),a.nome));return el("div.app"+(off?".off":""),{},el("a",{href:url,...(fora?{target:"_blank",rel:"noopener noreferrer"}:{})},icone(a),a.nome))}
 function novoLink(){const sb=campo("Letra ou emoji (opcional)",{maxLength:4}),cr=campo("Cor",{type:"color",value:"#3d5566"}),n=campo("Nome",{maxLength:24,required:true}),u=campo("Endereço",{type:"url",placeholder:"http://192.168.0.10:8080",required:true});
  formulario("Novo atalho",[n,u,el("div.par",{},sb,cr)],"Adicionar",async()=>{await api("links/criar",{nome:n.campo.value,url:u.campo.value,simbolo:sb.campo.value,cor:cr.campo.value});await atualizar()})}
 function reiniciar(s){formulario(`Reiniciar o ${s.nome}?`,[el("p",{},s.id==="crafty"?"O Minecraft roda dentro do Crafty. Quem estiver jogando vai cair.":"Os arquivos do Nextcloud ficam fora do ar por alguns instantes.")],"Reiniciar",async()=>{
  ocupado.add(s.id);pintar();api("servico",{id:s.id}).then(()=>avisar(`${s.nome} reiniciado. Pode levar um minutinho pra voltar.`),e=>avisar(e.message)).finally(()=>{ocupado.delete(s.id);atualizar()})})}
+
+/* navegador: os apps continuam abertos quando voce troca de tela, ate fechar a aba */
+let janelas=[],atual="";
+const acharApp=id=>{const a=FIXOS.find(x=>x.jan===id&&(!membro()||id==="nextcloud"))||E.apps.find(x=>x.id===id);return a&&{id,nome:a.nome,icone:a.icone,cor:a.cor,ini:a.ini||"/",fora:a.jan?a.url:endereco(a.porta)}};
+const quadro=j=>j&&$("quadros").querySelector(`[data-j="${j.id}"]`);
+function cheia(on){document.documentElement.classList.toggle("cheia",on);const b=$("bCheia");if(b){b.setAttribute("aria-pressed",on);b.title=on?"Sair da tela cheia":"Tela cheia"}}
+async function verJanela(id){
+ let j=janelas.find(x=>x.id===id);
+ if(!j){j=acharApp(id);if(!j){location.hash="inicio";throw new Error("Esse app não está instalado.")}
+  if(janelas.length>=6)throw location.hash="inicio",new Error("Já tem 6 apps abertos. Fecha um antes de abrir outro.");
+  janelas.push(j)}
+ atual=id;pintarAbertos();titulo();if(!quadro(j))await carregarJanela(j)}
+async function carregarJanela(j){
+ const velho=quadro(j),aviso=el("div.abrindo",{"data-j":j.id},el("span.gira"),el("p",{},`Abrindo o ${j.nome}…`));velho?velho.replaceWith(aviso):$("quadros").append(aviso);pintarAbertos();
+ try{const r=await api("abrir",{id:j.id});if(!janelas.includes(j))return aviso.remove();
+  const f=el("iframe",{title:j.nome,"data-j":j.id,allow:"fullscreen; clipboard-write; clipboard-read"});
+  f.setAttribute("sandbox","allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals");
+  f.style.opacity=0;f.onload=()=>{f.style.opacity="";aviso.remove()};f.src=`http://${location.hostname}:${r.porta}${j.ini}`;aviso.after(f);pintarAbertos();
+  setTimeout(()=>{f.style.opacity="";aviso.remove()},12000)}
+ catch(e){aviso.replaceChildren(el("p",{},e.message),el("div.acoes",{},el("button.botao",{onclick:()=>carregarJanela(j)},"Tentar de novo"),el("a.botao",{href:j.fora,target:"_blank",rel:"noopener noreferrer"},"Abrir em outra aba")))}}
+function fecharJanela(id){const i=janelas.findIndex(j=>j.id===id);if(i<0)return;$("quadros").querySelectorAll(`[data-j="${id}"]`).forEach(x=>x.remove());janelas.splice(i,1);
+ if(vista==="abrir"&&atual===id){const p=janelas[Math.max(0,i-1)];location.replace(p?"#abrir/"+p.id:"#inicio")}else pintarAbertos()}
+function fecharTodas(){janelas=[];atual="";$("quadros").replaceChildren();pintarAbertos()}
+function pintarAbertos(){
+ $("quadros").querySelectorAll("[data-j]").forEach(x=>x.hidden=x.dataset.j!==atual||vista!=="abrir");
+ $("abertos").replaceChildren(...janelas.length?[el("p",{},"Abertos"),...janelas.map(j=>el("a",{href:"#abrir/"+j.id,...(vista==="abrir"&&j.id===atual?{"aria-current":"page"}:{})},el("span.lad",{style:{background:j.cor||"#4a5a63"}},ic(j.icone)),j.nome))]:[]);
+ const j=janelas.find(x=>x.id===atual);if(vista!=="abrir"||!j)return;
+ $("barraNav").replaceChildren(el("div.abasnav",{role:"tablist"},janelas.map(x=>el("div.abanav"+(x===j?".on":""),{},el("a",{href:"#abrir/"+x.id,role:"tab","aria-selected":x===j},el("span.lad",{style:{background:x.cor||"#4a5a63"}},ic(x.icone)),el("span",{},x.nome)),el("button",{"aria-label":"Fechar "+x.nome,title:"Fechar",onclick:()=>fecharJanela(x.id)},ic("fechar"))))),
+  el("div.ferramentas",{},[["volta","Voltar",()=>history.back()],["recarregar","Recarregar o app",()=>carregarJanela(j)]].map(([i,t,f])=>el("button.botao.leve",{title:t,"aria-label":t,onclick:f},ic(i))),
+   el("button.botao.leve",{id:"bCheia",title:"Tela cheia","aria-label":"Tela cheia","aria-pressed":document.documentElement.classList.contains("cheia"),onclick:()=>cheia(!document.documentElement.classList.contains("cheia"))},ic("cheia")),
+   el("a.botao.leve",{href:j.fora,target:"_blank",rel:"noopener noreferrer",title:"Abrir em outra aba","aria-label":"Abrir em outra aba"},ic("fora"))))}
 
 /* arquivos */
 let modoArq=mem.ler("modoArq")==="grade"?"grade":"lista";
@@ -2776,7 +3124,7 @@ async function verApps(){
 function pintarApps(){
  redesenhar("docker",E.docker,()=>E.docker?[el("div.vidro.bloco",{style:{marginBottom:"18px"}},el("p.erro",{},E.docker))]:[]);
  const novo=E.jobs["x-novo"];$("contaApps").textContent=E.apps.length?`${plural(E.apps.length,"instalado","instalados")}, ${E.apps.filter(a=>a.estado==="running").length} funcionando`:"Nenhum instalado ainda. Escolhe um na loja.";
- redesenhar("instalados",[E.apps,E.jobs],()=>E.apps.length||novo?[el("h2",{style:{marginTop:"0"}},"Instalados"),el("div.vidro.lista.duas",{},novo&&el("div.item",{},icone(novo,true),el("div.nome",{},novo.nome,andamento("x-novo",novo))),E.apps.map(a=>{const j=E.jobs[a.id],on=a.estado==="running";return el("div.item",{},icone(a,true),el("div.nome",{},a.nome,j?andamento(a.id,j):el("small",{},on?`Funcionando na porta ${a.porta}`:a.estado==="restarting"?"Com problema, tentando ligar de novo. Olha o registro.":"Parado")),!j&&el("div.acoes",{},on&&el("a.botao.forte",{href:endereco(a.porta),target:"_blank",rel:"noopener noreferrer"},"Abrir"),el("button.botao",{onclick:()=>gerenciar(a),"aria-label":"Gerenciar "+a.nome},"Gerenciar")))}))]:[]);
+ redesenhar("instalados",[E.apps,E.jobs],()=>E.apps.length||novo?[el("h2",{style:{marginTop:"0"}},"Instalados"),el("div.vidro.lista.duas",{},novo&&el("div.item",{},icone(novo,true),el("div.nome",{},novo.nome,andamento("x-novo",novo))),E.apps.map(a=>{const j=E.jobs[a.id],on=a.estado==="running";return el("div.item",{},icone(a,true),el("div.nome",{},a.nome,j?andamento(a.id,j):el("small",{},on?`Funcionando na porta ${a.porta}`:a.estado==="restarting"?"Com problema, tentando ligar de novo. Olha o registro.":"Parado")),!j&&el("div.acoes",{},on&&el("a.botao.forte",{href:"#abrir/"+a.id},"Abrir"),el("button.botao",{onclick:()=>gerenciar(a),"aria-label":"Gerenciar "+a.nome},"Gerenciar")))}))]:[]);
  redesenhar("filtros",filtro,()=>["Todos",...new Set(catalogo.map(a=>a.tipo))].map(t=>el("button.botao",{"aria-pressed":filtro===t,onclick:()=>{filtro=t;pintar()}},t)));
  redesenhar("loja",[E.apps.map(a=>a.id),E.jobs,filtro],()=>catalogo.filter(a=>filtro==="Todos"||a.tipo===filtro).map(a=>{const tem=E.apps.some(x=>x.id===a.id),j=E.jobs[a.id];return el("article.vidro.carta",{},el("div",{style:{display:"grid",gap:"12px"}},el("header",{},icone(a,true),el("div",{},el("b",{},a.nome),el("small",{},a.tipo))),el("p",{},a.desc),a.nota&&el("small",{},a.nota)),j&&!tem?andamento(a.id,j):el("button.botao"+(tem?"":".forte"),{disabled:tem,"aria-label":(tem?"Instalado: ":"Instalar ")+a.nome,onclick:()=>instalar(a)},tem?"Instalado":"Instalar"))}))}
 function andamento(id,j){return j.fase==="erro"?el("div",{},el("p.erro",{},j.erro),el("button.botao",{onclick:async()=>{await tentar(()=>api("app",{acao:"dispensar",id}));atualizar()}},"Entendi")):
@@ -2927,7 +3275,7 @@ function pintar(){if(!E||$("painel").hidden)return;pintarPe();pintarTarefa();if(
  if(membro())return;const a=document.querySelector("#secoes [data-k=ajustes]");a.classList.toggle("novo",E.atualizacao.tem);E.atualizacao.tem?a.setAttribute("aria-label","Ajustes, tem atualização"):a.removeAttribute("aria-label")}
 function chegou(e){const troca=!E||E.conta!==e.conta;E=e;if(troca)montarMenu();const v=JSON.stringify(e.visual),mexendo=document.activeElement?.type==="range";if(!mexendo&&(v!==JSON.stringify(V)||e.papel.split("&")[0]!==papelUrl.split("&")[0]))aplicar(e.visual,e.papel)}
 async function atualizar(){chegou(await api("estado"));pintar()}
-function telaLogin(){clearInterval(relogio);sessao=null;mem.por("sessao",null);if(caixa.open)fechar();$("painel").hidden=true;$("login").hidden=false;E=null;($("usuario").value?$("senha"):$("usuario")).focus()}
+function telaLogin(){fecharTodas();cheia(false);clearInterval(relogio);sessao=null;mem.por("sessao",null);if(caixa.open)fechar();$("painel").hidden=true;$("login").hidden=false;E=null;($("usuario").value?$("senha"):$("usuario")).focus()}
 async function comecar(){chegou(await api("estado"));$("login").hidden=true;$("painel").hidden=false;await mostrar();if(mem.ler("atualizou")){mem.por("atualizou",null);avisar("MV OS atualizado pra versão "+E.versao+".")}let falhou=0;clearInterval(relogio);
  relogio=setInterval(()=>{if(document.hidden||atualizando||!(["inicio","apps","ajustes"].includes(vista)||E?.tarefa))return;atualizar().then(()=>falhou=0,()=>{if(++falhou===3&&!$("painel").hidden)avisar("Sem conexão com o servidor. Tentando de novo…")})},3000)}
 if(!V.nome)V={nome:"MV OS"};
@@ -3131,7 +3479,7 @@ rm -rf "$PASTA.antigo"
 FIM_OK=sim
 prog 100 "Pronto"
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
-  echo "O firewall esta ligado. Libera o painel com: sudo ufw allow $PORTA/tcp"
+  echo "O firewall esta ligado. Libera o painel com: sudo ufw allow $PORTA/tcp && sudo ufw allow 20000:65535/tcp"
 fi
 echo
 echo "MV OS instalado! Abre no navegador:"
