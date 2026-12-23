@@ -85,7 +85,7 @@ mkdir -p "$PASTA"
 install -d -o liquidos -g liquidos -m 700 "$DADOS"
 install -d -o liquidos -g liquidos -m 755 "$RAIZ"
 TOPO
-for f in novidades.txt server.py janela.py ajudante.py catalogo.json index.html estilo.css app.js icone.b64; do
+for f in novidades.txt server.py janela.py ajudante.py catalogo.json index.html estilo.css enfeites.js app.js icone.b64; do
   echo "cat > \"\$PASTA/$f\" <<'FIM_MVOS_ARQUIVO'"; cat $f; echo FIM_MVOS_ARQUIVO
 done
 cat <<'BASE'

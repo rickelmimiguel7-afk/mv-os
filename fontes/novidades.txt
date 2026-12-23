@@ -1,4 +1,5 @@
-O "Atualizar sozinho" agora procura versão nova a cada minuto, sem parar, mesmo com o painel fechado
-Ele já vem ligado, e ligar a caixinha procura e instala na hora
-Em Ajustes, Sistema, aparece a hora da última procura
-Se uma versão falhar, ele espera uma hora e tenta no máximo três vezes
+Decoração muito mais detalhada: são 78 desenhos novos espalhados pelos 14 temas
+Cada tema ganhou uma ilustração na tela inicial, bichinhos e objetos em cima dos blocos e um cenário completo no fim da página
+Flocos de neve de verdade, confete, pétalas, balões e folhas com desenho próprio, e mais coisas passando pela tela
+No Natal: árvore enfeitada, boneco de neve, rena, casinha com fumaça, aurora no céu e galho de pinheiro nas luzinhas
+Toca em qualquer enfeite pra soltar confete, e em Ajustes dá pra escolher entre Caprichado e Discreto

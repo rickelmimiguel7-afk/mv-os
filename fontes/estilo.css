@@ -415,11 +415,10 @@ button,a,label,input,select{touch-action:manipulation;-webkit-tap-highlight-colo
 @media(max-width:780px){.saud{font-size:2.05rem;gap:11px;margin-bottom:12px}.saud.longa{font-size:1.75rem}}
 
 /* temas de epoca */
-#ceu,#cena{position:fixed;pointer-events:none;z-index:-1}
+#ceu,#cena,#astros{position:fixed;pointer-events:none;z-index:-1}
 #ceu{inset:0;width:100%;height:100%}#ceu.frente{z-index:11}
-#cena{left:0;right:0;bottom:0;width:100%;height:clamp(110px,21vh,190px);opacity:.42}
-[data-epoca=natal] #cena{opacity:.3}
-[data-modo=claro] #cena{opacity:.5!important}
+#cena{left:0;right:0;bottom:0;width:100%;height:auto}#astros{top:0;left:0}
+[data-enf=pouco] #cena{opacity:.5}[data-modo=claro] #astros{opacity:.6}
 #varal{position:absolute;top:0;left:0;z-index:1;pointer-events:none;overflow:visible}
 #varal .pende{pointer-events:auto;cursor:pointer}
 .brilho{opacity:.2}
@@ -429,21 +428,57 @@ button,a,label,input,select{touch-action:manipulation;-webkit-tap-highlight-colo
 .epoca[aria-pressed=true]{background:rgb(var(--t)/.2);border-color:var(--luz)}
 [data-modo=claro] .epoca svg{filter:brightness(.62) saturate(1.5)}
 [data-epoca] .simbolo{cursor:pointer}
-.navegando #varal,.navegando #cena,.navegando #ceu,body:has(#painel[hidden]) .chapeu{display:none}
+.navegando #varal,.navegando #cena,.navegando #astros,.navegando #ceu,body:has(#painel[hidden]) .chapeu{display:none}
 [data-epoca] .vidro{-webkit-backdrop-filter:none;backdrop-filter:none}
 [data-epoca]:not(.navegando) #painel{padding-top:46px}
 @media(min-width:781px){[data-epoca]:not(.navegando):not([data-menu=baixo]) #menu{top:46px;height:calc(100dvh - 64px)}}
 @media(max-width:780px){
  [data-epoca]:not(.navegando) #painel,[data-epoca][data-menu=baixo]:not(.navegando) #painel{padding-top:calc(44px + var(--topo))}
- #varal{top:var(--topo)}#cena{bottom:calc(58px + var(--pe));height:110px}}
+ #varal{top:var(--topo)}#cena{bottom:calc(58px + var(--pe))}}
 /* neve juntando em cima dos blocos */
-[data-epoca=natal] .quadro{position:relative}
+[data-epoca] :is(.quadro,.pe,.heroi){position:relative}
 [data-epoca=natal] .quadro::after{content:"";position:absolute;left:14px;right:14px;top:-8px;height:14px;pointer-events:none;background:radial-gradient(ellipse 27px 9px at 50% 9px,#fff 96%,transparent) 0 0/44px 14px repeat-x,radial-gradient(ellipse 20px 8px at 50% 8px,#e9f1fa 96%,transparent) 21px 0/61px 14px repeat-x;-webkit-mask:linear-gradient(90deg,transparent,#000 26px calc(100% - 26px),transparent);mask:linear-gradient(90deg,transparent,#000 26px calc(100% - 26px),transparent)}
 [data-modo=claro][data-epoca=natal] .quadro::after{filter:drop-shadow(0 1px 1px #0003)}
-:is([data-efeitos=normal],[data-efeitos=completo]) :is(.lampada,.brilho){animation:piscar 2.4s steps(3,jump-none) infinite alternate}
-.lampada.g1,.brilho.g1{animation-delay:-.8s!important}.lampada.g2,.brilho.g2{animation-delay:-1.6s!important}
-@keyframes piscar{50%{opacity:var(--ap,.45)}}.brilho{--ap:.05}
+/* as luzes trocam por um relogio so (data-pisca), bem mais leve do que animar cada uma */
+[data-pisca="0"] .lampada.g0,[data-pisca="1"] .lampada.g1,[data-pisca="2"] .lampada.g2{opacity:.4}
+[data-pisca="0"] .brilho.g0,[data-pisca="1"] .brilho.g1,[data-pisca="2"] .brilho.g2{opacity:.05}
 @media(hover:hover){.pende:hover .mexe{transform:rotate(12deg)}.mexe{transition:transform .25s}}
 .quadros .quadro::after{display:none}
 [data-epoca] #menu{padding-top:24px}
-@media(min-width:1000px){.heroi{flex-wrap:nowrap}.heroi>:first-child{flex:1 1 0;min-width:0}.saud{width:max-content;max-width:calc(100vw - 350px)}}
+@media(min-width:1000px){.heroi{flex-wrap:nowrap}.heroi>:first-child{flex:1 1 0;min-width:0}.saud{width:max-content;max-width:calc(100vw - 350px)}[data-enf=muito] .saud{max-width:calc(100vw - 740px)}}
+
+/* enfeites caprichados */
+[data-epoca] .vidro{background-color:color-mix(in srgb,var(--solido) 80%,transparent)}
+[data-epoca] #conteudo{padding-bottom:max(190px,16.500vw)}
+.emcima{position:absolute;bottom:calc(100% - 1px);right:26px;height:46px;width:auto;overflow:visible;cursor:pointer;z-index:1}
+.quadro:nth-child(even)>.emcima{right:auto;left:34px}
+.pe>.emcima{height:42px;right:14px;left:auto}
+[data-enf=muito] .casa{row-gap:56px}[data-enf=muito] .casa>.medidores{margin-top:-38px}
+.ilustra{position:absolute;right:4px;top:-16px;height:128px;width:auto;overflow:visible;cursor:pointer}.pequeno .ilustra{display:none}
+.heroi .resumo{position:relative;z-index:1}
+@media(max-width:999px){.heroi>:first-child{position:relative;flex:1 1 100%}.ilustra{top:auto;bottom:-4px;right:0;height:132px}}
+@media(max-width:780px){[data-epoca] #conteudo{padding-bottom:calc(270px + var(--pe))}.ilustra{height:112px;right:-6px}[data-enf=muito] .casa{row-gap:52px}.emcima{height:42px}[data-enf=muito] .casa>.medidores{margin-top:-34px}}
+/* barras listradas e icones com neve */
+[data-epoca] .barra i{background-image:repeating-linear-gradient(-45deg,#fff0 0 7px,rgb(255 255 255/.38) 7px 14px)}
+[data-epoca=natal] .barra i{background:repeating-linear-gradient(-45deg,#e02f3c 0 8px,#fff 8px 16px)}
+[data-epoca=orgulho] .barra i{background:linear-gradient(90deg,#e8453c,#f58a2c,#f7d23e,#3fae5a,#3b7be0,#9250c8)}
+[data-epoca=natal] .app .icone{position:relative}[data-epoca=natal] .app .icone::after{content:"";position:absolute;inset:-5px 5px auto;height:11px;background:radial-gradient(ellipse 13px 6px at 50% 6px,#fff 95%,transparent) 0 0/21px 11px repeat-x;border-radius:8px}
+[data-epoca=natal] #menu{border-top:0}[data-epoca=natal] #menu::before{content:"";position:absolute;left:20px;right:20px;top:-6px;height:12px;pointer-events:none;background:radial-gradient(ellipse 25px 8px at 50% 8px,#fff 96%,transparent) 0 0/40px 12px repeat-x;-webkit-mask:linear-gradient(90deg,transparent,#000 24px calc(100% - 24px),transparent);mask:linear-gradient(90deg,transparent,#000 24px calc(100% - 24px),transparent)}
+@media(max-width:780px){[data-epoca=natal] #menu::before{display:none}}
+/* pecas que se mexem */
+.chama,.flutua,.balanca,.asas,.tremula,.fumaca,.roda,.ponteiro{transform-box:fill-box}
+:is([data-efeitos=normal],[data-efeitos=completo]) .chama{transform-origin:50% 100%;animation:chama .9s steps(6) infinite alternate}
+:is([data-efeitos=normal],[data-efeitos=completo]) .flutua{animation:flutua 3.4s steps(12) infinite alternate}
+.flutua.f2{animation-delay:-1.1s!important}.flutua.f3{animation-delay:-2.2s!important}
+:is([data-efeitos=normal],[data-efeitos=completo]) .balanca{transform-origin:50% 100%;animation:balanca 3s steps(12) infinite alternate}
+:is([data-efeitos=normal],[data-efeitos=completo]) .asas{transform-origin:50% 50%;animation:asas .5s steps(5) infinite alternate}
+:is([data-efeitos=normal],[data-efeitos=completo]) .tremula{transform-origin:0 50%;animation:tremula 1.8s steps(9) infinite alternate}
+.fumaca{opacity:0}:is([data-efeitos=normal],[data-efeitos=completo]) .fumaca{animation:fumaca 4s steps(20) infinite}
+.fumaca.f2{animation-delay:-1.3s!important}.fumaca.f3{animation-delay:-2.6s!important}
+:is([data-efeitos=normal],[data-efeitos=completo]) .roda{transform-origin:50% 50%;animation:girar 40s steps(300) infinite}
+@keyframes chama{from{transform:scale(1)}to{transform:scale(.9,1.120) skewX(3deg)}}
+@keyframes flutua{to{transform:translateY(-6px)}}@keyframes balanca{from{transform:rotate(-4deg)}to{transform:rotate(4deg)}}
+@keyframes asas{to{transform:scaleX(.45)}}@keyframes tremula{from{transform:skewY(-3deg)}to{transform:skewY(4deg) scaleX(.96)}}
+@keyframes fumaca{0%{opacity:0;transform:none}20%{opacity:1}100%{opacity:0;transform:translate(8px,-26px) scale(2.200)}}@keyframes girar{to{transform:rotate(360deg)}}
+/* o cenario grande fica parado, fora as luzes: redesenhar ele inteiro pesa. O modo Completo mexe tudo */
+[data-efeitos=normal] #cena *,[data-efeitos=normal] #varal .flutua{animation:none!important}#cena .fumaca{opacity:.8}
