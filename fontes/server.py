@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import janela
 
-VERSAO = "1.4.0"
+VERSAO = "1.4.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
@@ -28,9 +28,9 @@ AJUDANTE = ["sudo", "-n", BASE + "/ajudante.py"]
 CHAVE = secrets.token_bytes(32)  # trocada pela chave salva quando o painel liga
 COR = re.compile(r"#[0-9a-f]{6}")
 VISUAL = {"nome": "MV OS", "modo": "escuro", "fundo": "mare", "cores": ["#0e5d66", "#7d3b30", "#0a3a50"], "destaque": "#ffd3a0", "vidro": 50, "escurecer": 30,
-          "cantos": 22, "icones": "m", "menu": "lado", "fonte": "padrao", "relogio": "grande", "saudacao": "", "blocos": ["relogio", "sistema", "apps", "servicos", "recentes", "espaco", "fotos", "backup"], "painel": 2, "ordem": [], "ocultos": []}
+          "cantos": 22, "icones": "m", "menu": "lado", "fonte": "padrao", "relogio": "grande", "saudacao": "", "frase": "auto", "apelido": "", "blocos": ["relogio", "sistema", "apps", "servicos", "recentes", "espaco", "fotos", "backup"], "painel": 2, "ordem": [], "ocultos": []}
 OPCOES = {"modo": ("escuro", "claro"), "fundo": ("mare", "brasa", "mata", "noite", "cores", "papel"), "icones": ("p", "m", "g"), "menu": ("lado", "baixo"),
-          "fonte": ("padrao", "redonda", "serifa", "mono"), "relogio": ("grande", "pequeno")}
+          "fonte": ("padrao", "redonda", "serifa", "mono"), "relogio": ("grande", "pequeno"), "frase": ("auto", "minha")}
 SERVICOS = {
     "minecraft": {"nome": "Minecraft", "porta": 25565, "reinicia": False},
     "crafty": {"nome": "Crafty", "porta": 8443, "reinicia": True},
@@ -323,7 +323,7 @@ def validar_visual(d):
     for k, x in d.items():
         if k in OPCOES and x in OPCOES[k]:
             v[k] = x
-        elif k in ("nome", "saudacao") and isinstance(x, str):
+        elif k in ("nome", "saudacao", "apelido") and isinstance(x, str):
             v[k] = re.sub(r"[\x00-\x1f]", "", x).strip()[:40]
         elif k == "destaque" and COR.fullmatch(str(x)):
             v[k] = x

@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
-# MV OS 1.4.0 - painel para Ubuntu Server
-# Novidade: No iPhone, os títulos não ficam mais embaixo do relógio
-# Novidade: Feito pra celular: menu com cinco botões grandes, e as janelas sobem de baixo como nos apps
-# Novidade: Arquivos: toca nos três pontinhos pra ver as opções, ou segura o dedo pra escolher vários
-# Novidade: Fotos: passa o dedo pro lado pra trocar, e o botão Enviar abre direto a sua galeria
-# Novidade: Os apps abertos usam a tela toda do celular
-# Novidade: A tela não dá mais zoom sozinha quando você vai digitar
+# MV OS 1.4.1 - painel para Ubuntu Server
+# Novidade: Uma frase nova na tela inicial toda vez que você abre ou recarrega o painel
+# Novidade: Ela sabe a hora, o dia da semana e as datas especiais, tipo Natal, Ano Novo, Carnaval e festa junina
+# Novidade: Em Ajustes, Aparência, você escolhe como quer ser chamado, ou volta a usar uma frase fixa
 #
 #   Instalar:      sudo bash instalar-mv-os.sh
 #   Atualizar pela rede:  sudo bash instalar-mv-os.sh --repo SEU-USUARIO/mv-os
@@ -83,12 +80,9 @@ mkdir -p "$PASTA"
 install -d -o liquidos -g liquidos -m 700 "$DADOS"
 install -d -o liquidos -g liquidos -m 755 "$RAIZ"
 cat > "$PASTA/novidades.txt" <<'FIM_MVOS_ARQUIVO'
-No iPhone, os títulos não ficam mais embaixo do relógio
-Feito pra celular: menu com cinco botões grandes, e as janelas sobem de baixo como nos apps
-Arquivos: toca nos três pontinhos pra ver as opções, ou segura o dedo pra escolher vários
-Fotos: passa o dedo pro lado pra trocar, e o botão Enviar abre direto a sua galeria
-Os apps abertos usam a tela toda do celular
-A tela não dá mais zoom sozinha quando você vai digitar
+Uma frase nova na tela inicial toda vez que você abre ou recarrega o painel
+Ela sabe a hora, o dia da semana e as datas especiais, tipo Natal, Ano Novo, Carnaval e festa junina
+Em Ajustes, Aparência, você escolhe como quer ser chamado, ou volta a usar uma frase fixa
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/server.py" <<'FIM_MVOS_ARQUIVO'
 #!/usr/bin/env python3
@@ -100,7 +94,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import janela
 
-VERSAO = "1.4.0"
+VERSAO = "1.4.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
@@ -121,9 +115,9 @@ AJUDANTE = ["sudo", "-n", BASE + "/ajudante.py"]
 CHAVE = secrets.token_bytes(32)  # trocada pela chave salva quando o painel liga
 COR = re.compile(r"#[0-9a-f]{6}")
 VISUAL = {"nome": "MV OS", "modo": "escuro", "fundo": "mare", "cores": ["#0e5d66", "#7d3b30", "#0a3a50"], "destaque": "#ffd3a0", "vidro": 50, "escurecer": 30,
-          "cantos": 22, "icones": "m", "menu": "lado", "fonte": "padrao", "relogio": "grande", "saudacao": "", "blocos": ["relogio", "sistema", "apps", "servicos", "recentes", "espaco", "fotos", "backup"], "painel": 2, "ordem": [], "ocultos": []}
+          "cantos": 22, "icones": "m", "menu": "lado", "fonte": "padrao", "relogio": "grande", "saudacao": "", "frase": "auto", "apelido": "", "blocos": ["relogio", "sistema", "apps", "servicos", "recentes", "espaco", "fotos", "backup"], "painel": 2, "ordem": [], "ocultos": []}
 OPCOES = {"modo": ("escuro", "claro"), "fundo": ("mare", "brasa", "mata", "noite", "cores", "papel"), "icones": ("p", "m", "g"), "menu": ("lado", "baixo"),
-          "fonte": ("padrao", "redonda", "serifa", "mono"), "relogio": ("grande", "pequeno")}
+          "fonte": ("padrao", "redonda", "serifa", "mono"), "relogio": ("grande", "pequeno"), "frase": ("auto", "minha")}
 SERVICOS = {
     "minecraft": {"nome": "Minecraft", "porta": 25565, "reinicia": False},
     "crafty": {"nome": "Crafty", "porta": 8443, "reinicia": True},
@@ -416,7 +410,7 @@ def validar_visual(d):
     for k, x in d.items():
         if k in OPCOES and x in OPCOES[k]:
             v[k] = x
-        elif k in ("nome", "saudacao") and isinstance(x, str):
+        elif k in ("nome", "saudacao", "apelido") and isinstance(x, str):
             v[k] = re.sub(r"[\x00-\x1f]", "", x).strip()[:40]
         elif k == "destaque" and COR.fullmatch(str(x)):
             v[k] = x
@@ -2717,8 +2711,12 @@ dialog[open],dialog[open]::backdrop,#envios{animation:surgir .18s ease-out}
 .vai{display:inline-flex;align-items:center;gap:4px;color:rgb(var(--t)/.86);text-decoration:none;border:0;background:none;padding:6px 8px;margin:-6px -8px;border-radius:8px;font-size:.92rem}
 .vai:hover{background:rgb(var(--t)/.12)}.vai svg{width:16px;height:16px}
 .heroi{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;flex-wrap:wrap;padding:6px 4px 14px}
-.heroi .hora{font-size:5.4rem;margin:4px 0 6px -.04em}.heroi.pequeno .hora{font-size:2.6rem;font-weight:400}.heroi .data{margin:0}
-.saud{font-size:1.2rem}
+.heroi .hora{font-size:3.6rem;margin:0 0 4px -.03em}.heroi.pequeno .hora{font-size:1.7rem;font-weight:400}.heroi .data{margin:0}
+.saud{display:flex;align-items:center;gap:14px;font:400 2.7rem/1.15 "Iowan Old Style","Palatino Nova",Palatino,"Palatino Linotype",Constantia,Georgia,serif;letter-spacing:-.015em;margin-bottom:18px}
+.saud.longa{font-size:2.3rem}
+.simbolo{flex:none;color:var(--luz);display:grid}.simbolo svg{width:1.02em;height:1.02em;stroke-width:1.4}
+[data-modo=claro] .simbolo{filter:brightness(.62) saturate(1.5)}
+.palavras{text-wrap:balance}.palavras span{display:inline-block}
 .resumo{display:grid;gap:14px;justify-items:end}
 .estado{display:flex;align-items:center;gap:10px}.estado::before{content:"";width:10px;height:10px;border-radius:50%;background:#8df0b0;flex:none}.estado.ruim::before{background:#ff8f7a}
 [data-modo=claro] :is(.estado::before,.ponto.ok){background:#23935a}
@@ -2766,7 +2764,7 @@ dialog[open],dialog[open]::backdrop,#envios{animation:surgir .18s ease-out}
 @media(min-width:1181px){.casa.dela>:is([data-b=recentes],[data-b=fotos]){grid-column:span 6}}
 @media(max-width:1180px){.casa>[data-b]{grid-column:span 12}.casa>:is([data-b=servicos],[data-b=espaco],[data-b=backup]){grid-column:span 6}.medidores{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:780px){.casa{gap:12px}.casa>:is([data-b=servicos],[data-b=espaco],[data-b=backup]){grid-column:span 12}.medidores{gap:10px}.medidor{padding:14px 14px 0;min-height:140px}.medidor>b{font-size:1.5rem}.faisca{margin:10px -14px 0}
- .heroi{padding-bottom:6px;gap:18px}.heroi .hora{font-size:4.4rem}.resumo,.atalhos{justify-items:start;justify-content:flex-start}.quadro{padding:16px}.tira button:nth-child(n+7){display:none}.tira{grid-template-columns:repeat(3,1fr)}
+ .heroi{padding-bottom:6px;gap:18px}.heroi .hora{font-size:3.4rem}.resumo,.atalhos{justify-items:start;justify-content:flex-start}.quadro{padding:16px}.tira button:nth-child(n+7){display:none}.tira{grid-template-columns:repeat(3,1fr)}
  .quadros .opcao{grid-template-columns:1fr}.grade{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
 .pontos{padding-left:20px;display:grid;gap:12px}.pontos li::marker{color:var(--luz)}
 .lad{font-weight:600}
@@ -2842,7 +2840,7 @@ button,a,label,input,select{touch-action:manipulation;-webkit-tap-highlight-colo
  .topo.meio{display:block}.topo.meio h2{margin-bottom:12px!important}
  #conteudo.entra>.topo{animation-name:surgir!important}
  /* inicio */
- .heroi{padding:2px 0 4px;gap:14px}.heroi .hora{font-size:3.9rem}.resumo{width:100%;gap:14px}
+ .heroi{padding:2px 0 4px;gap:14px}.heroi .hora{font-size:3rem}.resumo{width:100%;gap:14px}
  .atalhos{width:100%;display:grid;grid-template-columns:1fr 1fr}.atalhos>:first-child{grid-column:1/-1}
  .medidor{min-height:0}.medidor .barra{margin:22px 0 20px}.faisca{height:34px}
  .casa .quadro .item .botao{min-height:42px}
@@ -2899,6 +2897,12 @@ button,a,label,input,select{touch-action:manipulation;-webkit-tap-highlight-colo
 @media(max-width:360px){.apps{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-height:500px) and (max-width:950px){.heroi .hora{font-size:2.6rem}}
 @keyframes folha{from{transform:translateY(60%);opacity:.4}}
+
+@keyframes palavra{from{opacity:0;transform:translateY(.35em);filter:blur(6px)}}
+@keyframes nascer{from{opacity:0;transform:rotate(-70deg) scale(.4)}}
+:is([data-efeitos=normal],[data-efeitos=completo]) .palavras span{animation:palavra .6s cubic-bezier(.2,.8,.3,1) both}
+:is([data-efeitos=normal],[data-efeitos=completo]) .simbolo{animation:nascer .8s cubic-bezier(.2,.8,.3,1.1) both}
+@media(max-width:780px){.saud{font-size:2.05rem;gap:11px;margin-bottom:12px}.saud.longa{font-size:1.75rem}}
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/app.js" <<'FIM_MVOS_ARQUIVO'
 "use strict";
@@ -3006,6 +3010,51 @@ const FIXOS=[{jan:"crafty",ini:"/panel/dashboard",nome:"Crafty",url:`https://${l
 const icone=(a,p)=>el("div.icone"+(p?".p":""),{style:a.cor?{background:a.cor}:{}},a.icone?ic(a.icone):a.simbolo||[...a.nome][0].toUpperCase());
 const chaveApp=a=>a.id?(a.url?"l-":"a-")+a.id:"f-"+a.nome.toLowerCase();
 let chaveInicio="";
+/* frase da tela inicial: sorteada ao abrir, de acordo com a data e a hora. O "@" vira ", apelido" */
+const SOIS={sol:'<circle cx="12" cy="12" r="4"/><path d="M12 3.500v2M12 18.500v2M3.500 12h2M18.500 12h2M6 6l1.400 1.400M16.600 16.600 18 18M18 6l-1.400 1.400M7.400 16.600 6 18"/>',lua:'<path d="M19.500 14A8 8 0 1 1 10 4.500 6.500 6.500 0 0 0 19.500 14Z"/>',tarde:'<path d="M5 17a7 7 0 0 1 14 0M2.500 17h19M12 4.500V7M5 8.500l1.500 1.500M19 8.500 17.500 10M7.500 20.500h9"/>',cafe:'<path d="M5 9.500h11.500v5a5 5 0 0 1-5 5H10a5 5 0 0 1-5-5ZM16.500 11H18a2.500 2.500 0 0 1 0 5h-1.800M8.500 3.500v2.500M12.500 3.500v2.500"/>',
+ presente:'<path d="M4 9h16v3.500H4ZM5.500 12.500h13v7.500h-13ZM12 9v11M12 9C9 9 7 7.800 7 6.200S9.500 3.800 12 9c2.500-5.200 5-4.400 5-2.800S15 9 12 9Z"/>',fogos:'<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.600 5.600l2.800 2.800M15.600 15.600l2.800 2.800M18.400 5.600l-2.800 2.800M8.400 15.600l-2.800 2.800M12 11.900h.01"/>',coracao:'<path d="M12 19.500C6 15.500 3.500 12.300 3.500 9A4.300 4.300 0 0 1 12 7.500 4.300 4.300 0 0 1 20.500 9c0 3.300-2.500 6.500-8.500 10.500Z"/>',estrela:'<path d="m12 3.500 2.500 5.600 6 .600-4.500 4 1.300 6-5.300-3.200-5.300 3.200 1.300-6-4.500-4 6-.600Z"/>',fogueira:'<path d="M12 3.500c.500 3.500 4.500 4.800 4.500 9a4.500 4.500 0 0 1-9 0c0-1.800 1-2.800 1.800-3.800.500 1.200 1.200 1.600 1.700 1.800C11.500 8.500 11 6 12 3.500ZM5 20.500l14-2M5 18.500l14 2"/>'};
+Object.assign(D,SOIS);
+function dataEspecial(d){
+ const y=d.getFullYear(),m=d.getMonth()+1,x=d.getDate(),k=m*100+x,dif=(a)=>Math.round((new Date(y,d.getMonth(),x)-a)/864e5);
+ const a=y%19,b=Math.floor(y/100),c=y%100,h=(19*a+b-Math.floor(b/4)-Math.floor((b-Math.floor((b+8)/25)+1)/3)+15)%30,l=(32+2*(b%4)+2*Math.floor(c/4)-h-c%4)%7,q=Math.floor((a+11*h+22*l)/451),pm=Math.floor((h+l-7*q+114)/31),pd=(h+l-7*q+114)%31+1,pas=dif(new Date(y,pm-1,pd));
+ const seg=mes=>m===mes&&d.getDay()===0&&x>7&&x<15;
+ // [icone, chance de aparecer, frases]
+ if(k===1224)return["estrela",1,["Feliz véspera de Natal@","A noite é de festa@","Já separou a roupa da ceia@?"]];
+ if(k===1225)return["presente",1,["Feliz Natal@","Um Natal lindo pra você@","Ho ho ho@"]];
+ if(k>=1218&&k<=1230)return["presente",.6,["Boas festas@","O ano tá quase acabando@","Clima de fim de ano por aqui","Que venham as festas@","Dezembro passou voando@"]];
+ if(k===1231)return["fogos",1,["Último dia do ano@","Bora fechar o ano bem@","Falta pouco pra virada@"]];
+ if(k===101)return["fogos",1,["Feliz Ano Novo@",`Bem-vindo a ${y}@`,"Ano novo, tudo novo@"]];
+ if(k<=106)return["fogos",.5,[`${y} tá só começando@`,"Ano novo, projetos novos@"]];
+ if(pas>=-50&&pas<=-47)return["fogos",.9,["Bom Carnaval@","Hoje tem bloquinho@?","Glitter liberado@"]];
+ if(pas===0)return["estrela",1,["Feliz Páscoa@","Hoje chocolate não conta@"]];
+ if(seg(5))return["coracao",1,["Feliz Dia das Mães","Já ligou pra sua mãe hoje@?"]];
+ if(seg(8))return["coracao",1,["Feliz Dia dos Pais"]];
+ if(k===501)return["estrela",1,["Feliz Dia do Trabalho@","Hoje é dia de descansar@"]];
+ if(k===612)return["coracao",1,["Feliz Dia dos Namorados@","O amor tá no ar@"]];
+ if(k===628)return["coracao",1,["Feliz Dia do Orgulho@","Orgulho de ser quem é@"]];
+ if(k===613||k===624||k===629)return["fogueira",1,["Viva São João@","Olha a quadrilha@","Hoje tem canjica@?"]];
+ if(m===6)return["fogueira",.3,["Clima de festa junina@","Olha a cobra! É mentira@"]];
+ if(k===907)return["estrela",1,["Bom feriado@"]];
+ if(k===1012)return["presente",1,["Feliz Dia das Crianças@"]];
+ if(k===1031)return["lua",1,["Doces ou travessuras@?","Feliz Dia das Bruxas@"]];
+ if(k===1120)return["estrela",1,["Feliz Dia da Consciência Negra@"]];
+ return null}
+function sortearFrase(){
+ const d=new Date(),h=d.getHours(),w=d.getDay(),esp=dataEspecial(d);let ico,l;
+ if(esp&&Math.random()<esp[1])[ico,,l]=esp;
+ else if(h<5){ico="lua";l=["Boa madrugada@","Ainda por aí@?","Madrugada produtiva@?","Só mais cinco minutinhos@","O mundo dorme, você cria@"]}
+ else if(h<12){ico=h<9?"cafe":"sol";l=["Bom dia@","Bora começar@?","Um café e vamos@","Dia novo, ideia nova@","Que bom te ver@"];if(w===1)l.push("Boa segunda@","Semana nova, bora@");if(w===0)l.push("Bom domingo@")}
+ else if(h<18){ico="tarde";l=["Boa tarde@","Bora criar alguma coisa@?","O que vamos fazer hoje@?","Tudo pronto por aqui@","De volta ao trabalho@?"];if(w===5)l.push("Sextou@","Quase fim de semana@");if(w===6)l.push("Bom sábado@");if(w===0)l.push("Bom domingo@")}
+ else{ico="lua";l=["Boa noite@","Que bom te ver@","Como foi o dia@?","Hora de relaxar@","Uma ideia antes de dormir@?"];if(w===5)l.push("Sextou@","Boa sexta@");if(w===6)l.push("Sabadou@");if(w===0)l.push("Domingo acabando@")}
+ const ant=mem.ler("frase");if(l.length>1)l=l.filter(x=>x!==ant);const f=l[Math.floor(Math.random()*l.length)];mem.por("frase",f);return{ico,f,dia:d.toDateString()+(h<5?0:h<12?1:h<18?2:3)}}
+let frase=null;
+function pintarFrase(){
+ const c=$("saud");if(!c)return;const d=new Date(),h=d.getHours(),dia=d.toDateString()+(h<5?0:h<12?1:h<18?2:3);
+ if(!frase||frase.dia!==dia)frase=sortearFrase();
+ const minha=V.frase==="minha"&&V.saudacao,nome=V.apelido||E.conta,t=minha?V.saudacao:frase.f.replace("@",nome?", "+nome:"");
+ if(c.dataset.t===t)return;c.dataset.t=t;c.classList.toggle("longa",t.length>30);
+ // uma palavra por vez aparece; o leitor de tela le a frase inteira
+ c.setAttribute("aria-label",t);c.replaceChildren(el("span.simbolo",{"aria-hidden":"true"},ic(minha?"estrela":frase.ico)),el("span.palavras",{"aria-hidden":"true"},t.split(" ").flatMap((p,i)=>[i?" ":"",el("span",{style:{animationDelay:.12+i*.07+"s"}},p)])))}
 let casa=null,vivo=[],casaQuando=0;
 const bloco=(titulo,acao,...f)=>el("section.vidro.quadro",{},el("header",{},el("h2",{},titulo),acao),...f);
 const ir=(txt,h)=>el("a.vai",{href:h},txt,ic("seta"));
@@ -3019,7 +3068,7 @@ function desenharFaisca(id,v,teto){const c=$(id);if(!c||v.length<2)return;const 
  const t=document.createElement("template");t.innerHTML=`<svg viewBox="0 0 ${W} ${A}" preserveAspectRatio="none"><polygon points="0,${A} ${p} ${W},${A}" fill="var(--luz)" opacity=".16"/><polyline points="${p}" fill="none" stroke="var(--luz)" stroke-width="1.600" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;c.replaceChildren(t.content.firstChild)}
 function verInicio(){
  const medida=(id,n,i)=>el("div.vidro.medidor",{},el("header",{},ic(i),n),el("b",{id:"v"+id},"…"),el("small",{id:"s"+id}),id==="Disco"?el("div.barra",{},el("i",{id:"bDisco"})):faisca("f"+id));
- const B={relogio:()=>el("section.heroi"+(V.relogio==="pequeno"?".pequeno":""),{},el("div",{},el("p.saud",{id:"saud"}),el("div.hora",{id:"hora"}),el("p.data",{id:"data"})),
+ const B={relogio:()=>el("section.heroi"+(V.relogio==="pequeno"?".pequeno":""),{},el("div",{},el("p.saud",{id:"saud",role:"heading","aria-level":"1"}),el("div.hora",{id:"hora"}),el("p.data",{id:"data"})),
    el("div.resumo",{},el("p.estado",{id:"resumo",role:"status"}),el("div.atalhos",{},el("button.botao.forte",{onclick:()=>{P="";$("escolher").click()}},ic("enviar"),"Enviar arquivos"),el("a.botao",{href:"#arquivos"},ic("pasta"),"Meus arquivos"),!membro()&&el("a.botao",{href:"#apps"},ic("loja"),"Instalar app")))),
   sistema:()=>el("section.medidores",{"aria-label":"Desempenho"},medida("Cpu","Processador","cpu"),medida("Ram","Memória","ram"),medida("Disco","Disco","disco"),medida("Rede","Rede","rede")),
   apps:()=>bloco("Seus apps",el("button.vai",{id:"editar",onclick:()=>{editando=!editando;pintar()}},"Organizar"),el("div.apps",{id:"apps"})),
@@ -3046,7 +3095,7 @@ function pintarInicio(){
  const e=E,por=(id,t)=>{if($(id)&&$(id).textContent!==t)$(id).textContent=t};
  if($("hora")){const n=new Date(),h=n.getHours(),d=n.toLocaleDateString("pt-BR",{weekday:"long",day:"numeric",month:"long"});
   por("hora",n.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}));por("data",d[0].toUpperCase()+d.slice(1));
-  por("saud",V.saudacao||(h<5?"Boa madrugada":h<12?"Bom dia":h<18?"Boa tarde":"Boa noite")+(e.conta?", "+e.conta:""));
+  pintarFrase();
   const ruins=e.servicos.filter(s=>!s.ok&&!ocupado.has(s.id));$("resumo").classList.toggle("ruim",ruins.length>0||e.avisos.length>0);
   por("resumo",membro()?"Conectado ao servidor da família":ruins.length?(ruins.length===1?`${ruins[0].nome} está parado`:`${ruins.length} serviços parados`):e.avisos.length?plural(e.avisos.length,"aviso pra olhar","avisos pra olhar"):`Tudo funcionando há ${tempo(e.ligado)}`)}
  if($("vCpu")){const pr=100*e.ram.usado/e.ram.total,pd=100*e.disco.usado/e.disco.total;
@@ -3339,7 +3388,7 @@ function abaVisual(){
   V.fundo==="papel"&&opcao("Foto de fundo",el("button.botao",{style:{justifySelf:"start"},onclick:()=>$("escolherPapel").click()},"Trocar foto")),
   V.fundo==="papel"&&opcao(V.modo==="claro"?"Clarear a foto":"Escurecer a foto",regua("escurecer",90)),
   opcao("Cor de destaque",el("div",{},cor(V.destaque,"Cor de destaque",x=>por({destaque:x})))))),
-  bloco("Tela inicial",null,el("div.opcoes",{},opcao("Nome do sistema",texto("nome","MV OS")),opcao("Frase na tela inicial",texto("saudacao","Tipo: Bem-vindo de volta")),
+  bloco("Tela inicial",null,el("div.opcoes",{},opcao("Nome do sistema",texto("nome","MV OS")),opcao("Como te chamar",texto("apelido",membro()?E.conta:"Seu nome ou apelido")),opcao("Frase na tela inicial",grupo(V.frase==="minha"?"minha":"auto",[["auto","Automática"],["minha","A minha"]],k=>por({frase:k}))),V.frase==="minha"&&opcao("Sua frase",texto("saudacao","Tipo: Bem-vindo de volta")),
   opcao("Relógio",grupo(V.relogio,[["grande","Grande"],["pequeno","Pequeno"]],k=>por({relogio:k}))),
    el("div",{},el("p",{style:{marginBottom:"10px"}},"Blocos, na ordem em que aparecem"),el("div",{style:{display:"grid",gap:"8px"}},[...V.blocos.filter(b=>nomes[b]),...Object.keys(nomes).filter(b=>!V.blocos.includes(b))].map(b=>{const tem=V.blocos.includes(b),i=V.blocos.indexOf(b);
    return el("div",{style:{display:"flex",gap:"8px",alignItems:"center"}},el("label.check",{style:{marginRight:"auto"}},el("input",{type:"checkbox",checked:tem,onchange:()=>por({blocos:tem?V.blocos.filter(x=>x!==b):[...V.blocos,b]})}),nomes[b]),tem&&i>0&&el("button.botao",{"aria-label":"Subir "+nomes[b],onclick:()=>{const l=[...V.blocos];[l[i-1],l[i]]=[l[i],l[i-1]];por({blocos:l})}},"Subir"))}))))),

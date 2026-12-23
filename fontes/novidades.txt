@@ -1,6 +1,3 @@
-No iPhone, os títulos não ficam mais embaixo do relógio
-Feito pra celular: menu com cinco botões grandes, e as janelas sobem de baixo como nos apps
-Arquivos: toca nos três pontinhos pra ver as opções, ou segura o dedo pra escolher vários
-Fotos: passa o dedo pro lado pra trocar, e o botão Enviar abre direto a sua galeria
-Os apps abertos usam a tela toda do celular
-A tela não dá mais zoom sozinha quando você vai digitar
+Uma frase nova na tela inicial toda vez que você abre ou recarrega o painel
+Ela sabe a hora, o dia da semana e as datas especiais, tipo Natal, Ano Novo, Carnaval e festa junina
+Em Ajustes, Aparência, você escolhe como quer ser chamado, ou volta a usar uma frase fixa

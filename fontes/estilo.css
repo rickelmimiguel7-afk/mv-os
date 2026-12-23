@@ -221,8 +221,12 @@ dialog[open],dialog[open]::backdrop,#envios{animation:surgir .18s ease-out}
 .vai{display:inline-flex;align-items:center;gap:4px;color:rgb(var(--t)/.86);text-decoration:none;border:0;background:none;padding:6px 8px;margin:-6px -8px;border-radius:8px;font-size:.92rem}
 .vai:hover{background:rgb(var(--t)/.12)}.vai svg{width:16px;height:16px}
 .heroi{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;flex-wrap:wrap;padding:6px 4px 14px}
-.heroi .hora{font-size:5.4rem;margin:4px 0 6px -.04em}.heroi.pequeno .hora{font-size:2.6rem;font-weight:400}.heroi .data{margin:0}
-.saud{font-size:1.2rem}
+.heroi .hora{font-size:3.6rem;margin:0 0 4px -.03em}.heroi.pequeno .hora{font-size:1.7rem;font-weight:400}.heroi .data{margin:0}
+.saud{display:flex;align-items:center;gap:14px;font:400 2.7rem/1.15 "Iowan Old Style","Palatino Nova",Palatino,"Palatino Linotype",Constantia,Georgia,serif;letter-spacing:-.015em;margin-bottom:18px}
+.saud.longa{font-size:2.3rem}
+.simbolo{flex:none;color:var(--luz);display:grid}.simbolo svg{width:1.02em;height:1.02em;stroke-width:1.4}
+[data-modo=claro] .simbolo{filter:brightness(.62) saturate(1.5)}
+.palavras{text-wrap:balance}.palavras span{display:inline-block}
 .resumo{display:grid;gap:14px;justify-items:end}
 .estado{display:flex;align-items:center;gap:10px}.estado::before{content:"";width:10px;height:10px;border-radius:50%;background:#8df0b0;flex:none}.estado.ruim::before{background:#ff8f7a}
 [data-modo=claro] :is(.estado::before,.ponto.ok){background:#23935a}
@@ -270,7 +274,7 @@ dialog[open],dialog[open]::backdrop,#envios{animation:surgir .18s ease-out}
 @media(min-width:1181px){.casa.dela>:is([data-b=recentes],[data-b=fotos]){grid-column:span 6}}
 @media(max-width:1180px){.casa>[data-b]{grid-column:span 12}.casa>:is([data-b=servicos],[data-b=espaco],[data-b=backup]){grid-column:span 6}.medidores{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:780px){.casa{gap:12px}.casa>:is([data-b=servicos],[data-b=espaco],[data-b=backup]){grid-column:span 12}.medidores{gap:10px}.medidor{padding:14px 14px 0;min-height:140px}.medidor>b{font-size:1.5rem}.faisca{margin:10px -14px 0}
- .heroi{padding-bottom:6px;gap:18px}.heroi .hora{font-size:4.4rem}.resumo,.atalhos{justify-items:start;justify-content:flex-start}.quadro{padding:16px}.tira button:nth-child(n+7){display:none}.tira{grid-template-columns:repeat(3,1fr)}
+ .heroi{padding-bottom:6px;gap:18px}.heroi .hora{font-size:3.4rem}.resumo,.atalhos{justify-items:start;justify-content:flex-start}.quadro{padding:16px}.tira button:nth-child(n+7){display:none}.tira{grid-template-columns:repeat(3,1fr)}
  .quadros .opcao{grid-template-columns:1fr}.grade{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
 .pontos{padding-left:20px;display:grid;gap:12px}.pontos li::marker{color:var(--luz)}
 .lad{font-weight:600}
@@ -346,7 +350,7 @@ button,a,label,input,select{touch-action:manipulation;-webkit-tap-highlight-colo
  .topo.meio{display:block}.topo.meio h2{margin-bottom:12px!important}
  #conteudo.entra>.topo{animation-name:surgir!important}
  /* inicio */
- .heroi{padding:2px 0 4px;gap:14px}.heroi .hora{font-size:3.9rem}.resumo{width:100%;gap:14px}
+ .heroi{padding:2px 0 4px;gap:14px}.heroi .hora{font-size:3rem}.resumo{width:100%;gap:14px}
  .atalhos{width:100%;display:grid;grid-template-columns:1fr 1fr}.atalhos>:first-child{grid-column:1/-1}
  .medidor{min-height:0}.medidor .barra{margin:22px 0 20px}.faisca{height:34px}
  .casa .quadro .item .botao{min-height:42px}
@@ -403,3 +407,9 @@ button,a,label,input,select{touch-action:manipulation;-webkit-tap-highlight-colo
 @media(max-width:360px){.apps{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-height:500px) and (max-width:950px){.heroi .hora{font-size:2.6rem}}
 @keyframes folha{from{transform:translateY(60%);opacity:.4}}
+
+@keyframes palavra{from{opacity:0;transform:translateY(.35em);filter:blur(6px)}}
+@keyframes nascer{from{opacity:0;transform:rotate(-70deg) scale(.4)}}
+:is([data-efeitos=normal],[data-efeitos=completo]) .palavras span{animation:palavra .6s cubic-bezier(.2,.8,.3,1) both}
+:is([data-efeitos=normal],[data-efeitos=completo]) .simbolo{animation:nascer .8s cubic-bezier(.2,.8,.3,1.1) both}
+@media(max-width:780px){.saud{font-size:2.05rem;gap:11px;margin-bottom:12px}.saud.longa{font-size:1.75rem}}
