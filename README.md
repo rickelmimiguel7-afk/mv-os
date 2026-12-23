@@ -1,6 +1,6 @@
 # MV OS
 
-Painel web para Ubuntu Server: arquivos, loja de apps via Docker, backup em HD externo, pasta de rede e visual personalizável.
+Painel web para Ubuntu Server: arquivos, fotos, contas pra família, loja de apps via Docker, monitor, backup em HD externo, pasta de rede e visual personalizável.
 
 ## Instalar
 

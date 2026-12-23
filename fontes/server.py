@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """MV OS - painel para Ubuntu Server. So usa a biblioteca padrao do Python."""
-import getpass, hashlib, hmac, json, mimetypes, os, re, secrets, shutil, socket, subprocess, sys, threading, time, zipfile
+import base64, collections, getpass, hashlib, hmac, http.client, json, mimetypes, os, re, secrets, shutil, socket, subprocess, sys, threading, time, unicodedata, urllib.error, urllib.request, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-VERSAO = "1.0"
+VERSAO = "1.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
-SESSOES = os.path.join(DADOS, "sessoes.json")
+SESSOES = os.path.join(DADOS, "sessoes2.json")  # {chave: [validade, conta]}
 PORTA = int(os.environ.get("LIQUID_PORTA", "8090"))
 DURACAO = 7 * 24 * 3600
 trava = threading.Lock()
@@ -16,11 +16,13 @@ sessoes, falhas = {}, {}
 
 RAIZ = os.environ.get("LIQUID_ARQUIVOS", "/srv/liquidos")
 ARQUIVOS, LIXEIRA, TEMP = (os.path.join(RAIZ, p) for p in ("arquivos", "lixeira", "enviando"))
+MEMBROS, MINIS = os.path.join(RAIZ, "membros"), os.path.join(RAIZ, "miniaturas")
+COMUM = "Compartilhado"  # todas as contas usam essa pasta juntas
+COMPARTILHADO = os.path.join(ARQUIVOS, COMUM)
 PASTAS = ("Documentos", "Fotos", "Vídeos", "Músicas", "Livros")  # usadas pelos apps: nao dá pra renomear nem apagar
 RESERVA = 3 * 1024**3  # deixa 3 GB livres pro sistema e pro Minecraft
 AJUDANTE = ["sudo", "-n", BASE + "/ajudante.py"]
 CHAVE = secrets.token_bytes(32)  # trocada pela chave salva quando o painel liga
-PAPEL = os.path.join(DADOS, "papel")
 COR = re.compile(r"#[0-9a-f]{6}")
 VISUAL = {"nome": "MV OS", "modo": "escuro", "fundo": "mare", "cores": ["#0e5d66", "#7d3b30", "#0a3a50"], "destaque": "#ffd3a0", "vidro": 50, "escurecer": 30,
           "cantos": 22, "icones": "m", "menu": "lado", "fonte": "padrao", "relogio": "grande", "saudacao": "", "blocos": ["relogio", "sistema", "apps", "servicos"], "ordem": [], "ocultos": []}
@@ -108,7 +110,10 @@ class Medidor:
                 r, t = r + int(c[0]), t + int(c[8])
         return r, t
 
+    passado = collections.deque(maxlen=1440)  # um ponto por minuto, ultimas 24 horas
+
     def rodar(self):
+        somas, vezes = [0, 0, 0, 0], 0
         a, ra, ta = self._cpu(), self._rede(), time.monotonic()
         while True:
             time.sleep(2)
@@ -118,6 +123,12 @@ class Medidor:
             self.baixa = max(0, rb[0] - ra[0]) / (tb - ta)
             self.sobe = max(0, rb[1] - ra[1]) / (tb - ta)
             a, ra, ta = b, rb, tb
+            m = {l.split(":")[0]: int(l.split()[1]) for l in ler("/proc/meminfo").splitlines()[:5]}
+            somas = [x + y for x, y in zip(somas, (self.cpu, 100 * (1 - m["MemAvailable"] / m["MemTotal"]), self.baixa, self.sobe))]
+            vezes += 1
+            if vezes == 30:
+                self.passado.append([int(time.time())] + [round(x / 30, 1) for x in somas])
+                somas, vezes = [0, 0, 0, 0], 0
 
 
 medidor = Medidor()
@@ -239,7 +250,7 @@ class Atualizacao:
         while True:
             self.procurar()
             if self.info.get("tem") and ler_config().get("auto"):
-                while enviando or any(j["fase"] != "erro" for j in list(apps.jobs.values())):  # nao corta envios nem instalacoes
+                while ocupados or any(j["fase"] != "erro" for j in list(apps.jobs.values())):  # nao corta envios nem instalacoes
                     time.sleep(30)
                 try:
                     self.instalar()
@@ -249,7 +260,7 @@ class Atualizacao:
 
 
 atualizacao = Atualizacao()
-enviando = set()
+ocupados = set()  # envios e tarefas em andamento
 
 
 def guardar_sessoes():
@@ -266,11 +277,13 @@ def chave_sessao(t):
 
 class Backup:
     """Dispara a copia todo dia as 4h, ou assim que der se o servidor estava desligado."""
+    info = {}
+
     def rodar(self):
-        time.sleep(90)
+        time.sleep(20)
         while True:
             try:
-                b = json.loads(ajudante("backup-ver", tempo=60))
+                b = self.info = json.loads(ajudante("backup-ver", tempo=60))
                 st, agora = b["estado"], time.localtime()
                 hoje4 = time.mktime((*agora[:3], 4, 0, 0, 0, 0, -1))
                 alvo = hoje4 if time.time() >= hoje4 else hoje4 - 86400
@@ -281,8 +294,20 @@ class Backup:
             time.sleep(900)
 
 
+copia = Backup()
+
+
+def papel():
+    return os.path.join(DADOS, "papel" + ("-" + usuario() if usuario() else ""))
+
+
+def gaveta(cfg):
+    """Onde ficam as preferencias da conta atual."""
+    return cfg["membros"][usuario()] if usuario() else cfg
+
+
 def visual():
-    return {**VISUAL, **ler_config().get("visual", {})}
+    return {**VISUAL, **gaveta(ler_config()).get("visual", {})}
 
 
 def validar_visual(d):
@@ -305,7 +330,7 @@ def validar_visual(d):
         else:
             raise Erro("Essa opção de visual não é válida.")
     v["nome"] = v["nome"] or VISUAL["nome"]
-    if v["fundo"] == "papel" and not os.path.exists(PAPEL):
+    if v["fundo"] == "papel" and not os.path.exists(papel()):
         raise Erro("Envia uma imagem primeiro.")
     return v
 
@@ -335,6 +360,7 @@ class Tamanhos:
                     tipos[EXT.get(n.rsplit(".", 1)[-1].lower(), "Outros")] += t
                     grandes.append((t, os.path.relpath(c, ARQUIVOS)))
             grandes = sorted(grandes, reverse=True)[:8]
+            tipos["Contas da família"] = tamanho_de(MEMBROS, os.path.join(RAIZ, "lixeiras"))
             lix = sum(os.lstat(os.path.join(p, n)).st_size for p, _, ns in os.walk(LIXEIRA) for n in ns)
             try:
                 resto = json.loads(ajudante("tamanhos", tempo=900))
@@ -351,16 +377,48 @@ class Tamanhos:
 tamanhos = Tamanhos()
 
 
-# ---------- arquivos ----------
+# ---------- quem esta usando e onde ficam os arquivos dele ----------
+ctx = threading.local()  # cada pedido roda numa thread propria
+
+
+def usuario():
+    return getattr(ctx, "uid", "")  # "" e o dono
+
+
+def raiz():
+    return os.path.join(MEMBROS, usuario()) if usuario() else ARQUIVOS
+
+
+def lixeira_dir():
+    d = os.path.join(RAIZ, "lixeiras", usuario()) if usuario() else LIXEIRA
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def dentro(c, pasta):
+    return c == pasta or c.startswith(pasta + os.sep)
+
+
 def caminho(p):
-    """Transforma o caminho pedido num caminho real, sempre dentro da pasta de arquivos."""
-    p = str(p or "")
+    """Transforma o caminho pedido num caminho real, sempre dentro do que a pessoa pode ver."""
+    p = str(p or "").strip("/")
     if "\0" in p:
         raise Erro("Caminho inválido.")
-    real = os.path.realpath(os.path.join(ARQUIVOS, p.strip("/")))
-    if real != ARQUIVOS and not real.startswith(ARQUIVOS + os.sep):
+    if usuario() and (p == COMUM or p.startswith(COMUM + "/")):
+        base, real = COMPARTILHADO, os.path.realpath(os.path.join(ARQUIVOS, p))
+    else:
+        base = raiz()
+        real = os.path.realpath(os.path.join(base, p))
+    if not dentro(real, base):
         raise Erro("Caminho inválido.", 403)
     return real
+
+
+def relativo(c):
+    if usuario() and dentro(c, COMPARTILHADO):
+        return os.path.relpath(c, ARQUIVOS)
+    r = os.path.relpath(c, raiz())
+    return "" if r == "." else r
 
 
 def nome_ok(n):
@@ -370,34 +428,101 @@ def nome_ok(n):
     return n
 
 
+def livre_aqui(pasta, nome):
+    """A pasta compartilhada aparece na raiz dos membros, entao esse nome fica reservado la."""
+    if usuario() and pasta == raiz() and nome == COMUM:
+        raise Erro("Esse nome já é da pasta compartilhada.")
+    return nome
+
+
 def sem_repetir(pasta, nome):
-    base, ext = os.path.splitext(nome)
+    base, ext = os.path.splitext(livre_aqui(pasta, nome))
     novo, i = nome, 2
     while os.path.lexists(os.path.join(pasta, novo)):
         novo, i = f"{base} ({i}){ext}", i + 1
     return os.path.join(pasta, novo)
 
 
+def fixa(c):
+    return c in (raiz(), COMPARTILHADO) or (os.path.dirname(c) == raiz() and os.path.basename(c) in PASTAS)
+
+
 def item(p):
     """Um arquivo ou pasta que pode ser alterado (nao a raiz nem as pastas padrao)."""
     c = caminho(p)
-    if c == ARQUIVOS or (os.path.dirname(c) == ARQUIVOS and os.path.basename(c) in PASTAS):
-        raise Erro("Essa pasta é usada pelos apps, então ela fica onde está.")
+    if fixa(c):
+        raise Erro("Essa pasta é usada pelo sistema, então ela fica onde está.")
     if not os.path.exists(c):
         raise Erro("Esse arquivo não existe mais.", 404)
     return c
 
 
+def assinar(fim, rel, uid):
+    alvo = f"{fim}\n{rel}" if not uid else f"{fim}\n{uid}\0{rel}"
+    return f"{fim}." + hmac.new(CHAVE, alvo.encode(), "sha256").hexdigest()
+
+
 def bilhete(rel, vale=6 * 3600):
     """Link temporario, porque <img> e downloads nao mandam o cabecalho de login."""
     fim = (int(time.time()) // 3600 + 1) * 3600 + vale
-    return f"{fim}." + hmac.new(CHAVE, f"{fim}\n{rel}".encode(), "sha256").hexdigest()
+    return assinar(fim, rel, usuario()) + (f"&u={usuario()}" if usuario() else "")
 
 
-def bilhete_ok(rel, b):
+def bilhete_ok(rel, q):
+    """Confere o link e assume a conta de quem criou."""
+    b, uid = q.get("b", ""), q.get("u", "")
     fim, _, _ = b.partition(".")
-    return fim.isdigit() and int(fim) > time.time() and hmac.compare_digest(
-        b.encode(), (f"{fim}." + hmac.new(CHAVE, f"{fim}\n{rel}".encode(), "sha256").hexdigest()).encode())
+    if not (fim.isdigit() and int(fim) > time.time() and hmac.compare_digest(b.encode(), assinar(fim, rel, uid).encode())):
+        return False
+    if uid and uid not in ler_config().get("membros", {}):
+        return False
+    ctx.uid = uid
+    return True
+
+
+def ficha(c, st=None):
+    st = st or os.lstat(c)
+    d, nome, r = os.path.isdir(c), os.path.basename(c), relativo(c)
+    return {"nome": nome, "p": r, "pasta": d, "t": 0 if d else st.st_size, "data": st.st_mtime,
+            "tipo": "Pasta" if d else EXT.get(nome.rsplit(".", 1)[-1].lower(), "Outros"), "fixa": fixa(c), "b": bilhete(r)}
+
+
+def tamanho_de(*pastas):
+    t = 0
+    for p in pastas:
+        for d, _, ns in os.walk(p):
+            for n in ns:
+                try:
+                    t += os.lstat(os.path.join(d, n)).st_size
+                except OSError:
+                    pass
+    return t
+
+
+cotas = {}  # cache curto, porque somar os arquivos custa disco
+
+
+def cota():
+    """(usado, limite) da conta atual. Limite 0 quer dizer sem limite."""
+    if not usuario():
+        return 0, 0
+    lim = ler_config()["membros"][usuario()].get("cota", 0) * 1024**3
+    quando, usado = cotas.get(usuario(), (0, 0))
+    if time.monotonic() - quando > 20 or not quando:
+        usado = tamanho_de(raiz(), lixeira_dir())
+        cotas[usuario()] = time.monotonic(), usado
+    return usado, lim
+
+
+def sobra():
+    livre = max(0, shutil.disk_usage(ARQUIVOS).free - RESERVA)
+    usado, lim = cota()
+    return min(livre, max(0, lim - usado)) if lim else livre
+
+
+def tem_espaco(n):
+    if n > sobra():
+        raise Erro("Não cabe: acabou o espaço dessa conta ou do servidor.", 507)
 
 
 def listar(p):
@@ -408,23 +533,147 @@ def listar(p):
     with os.scandir(c) as it:
         for e in it:
             try:
-                st, d = e.stat(follow_symlinks=False), e.is_dir(follow_symlinks=False)
-                rel = os.path.relpath(e.path, ARQUIVOS)
-                itens.append({"nome": e.name, "p": rel, "pasta": d, "t": 0 if d else st.st_size, "data": st.st_mtime,
-                              "tipo": "Pasta" if d else EXT.get(e.name.rsplit(".", 1)[-1].lower(), "Outros"),
-                              "fixa": c == ARQUIVOS and e.name in PASTAS, "b": bilhete(rel)})
+                if not e.is_symlink():
+                    itens.append(ficha(e.path, e.stat(follow_symlinks=False)))
             except (OSError, UnicodeEncodeError):
                 continue
+    if usuario() and c == raiz():
+        itens.append(ficha(COMPARTILHADO))
     itens.sort(key=lambda i: (not i["pasta"], i["nome"].lower()))
-    livre = max(0, shutil.disk_usage(ARQUIVOS).free - RESERVA)
-    return {"p": "" if c == ARQUIVOS else os.path.relpath(c, ARQUIVOS), "itens": itens, "livre": livre}
+    return {"p": relativo(c), "itens": itens, "livre": sobra()}
+
+
+def andar():
+    """Todos os arquivos que a pessoa pode ver."""
+    for base in [raiz()] + ([COMPARTILHADO] if usuario() else []):
+        for d, ds, ns in os.walk(base):
+            yield d, ds, ns
+
+
+def simples(t):
+    return "".join(c for c in unicodedata.normalize("NFD", t.lower()) if not unicodedata.combining(c))
+
+
+def buscar(q):
+    q = simples(str(q or "").strip())
+    if len(q) < 2:
+        raise Erro("Escreve pelo menos 2 letras.")
+    achados = []
+    for d, ds, ns in andar():
+        for n in ds + ns:
+            if q in simples(n):
+                try:
+                    achados.append(ficha(os.path.join(d, n)))
+                except (OSError, UnicodeEncodeError):
+                    continue
+                if len(achados) >= 200:
+                    return achados
+    return achados
+
+
+def fotos():
+    l = []
+    for d, _, ns in andar():
+        for n in ns:
+            ext = n.rsplit(".", 1)[-1].lower()
+            if EXT.get(ext) in ("Fotos", "Vídeos") and ext != "svg":
+                try:
+                    l.append((os.lstat(os.path.join(d, n)).st_mtime, os.path.join(d, n)))
+                except OSError:
+                    continue
+    l.sort(reverse=True)
+    return {"total": len(l), "itens": [ficha(c) for _, c in l[:3000]]}
+
+
+vez_mini = threading.Semaphore(1)  # uma miniatura por vez, pra nao pesar no processador
+
+
+def miniatura(c, grande):
+    try:
+        from PIL import Image, ImageOps
+        try:
+            import pillow_heif
+            pillow_heif.register_heif_opener()
+        except ImportError:
+            pass
+    except ImportError:
+        raise Erro("Falta o leitor de imagens.", 404)
+    st = os.stat(c)
+    chave = hashlib.sha256(f"{c}\0{st.st_mtime_ns}\0{st.st_size}\0{grande}".encode()).hexdigest()
+    alvo = os.path.join(MINIS, chave + ".jpg")
+    if not os.path.exists(alvo):
+        with vez_mini:
+            try:
+                Image.MAX_IMAGE_PIXELS = 80_000_000
+                with Image.open(c) as im:
+                    if im.width * im.height > 80_000_000:
+                        raise ValueError
+                    lado = 1800 if grande else 360
+                    im.draft("RGB", (lado, lado))
+                    im = ImageOps.exif_transpose(im)
+                    im.thumbnail((lado, lado))
+                    im.convert("RGB").save(alvo + ".tmp", "JPEG", quality=84 if grande else 76)
+                os.replace(alvo + ".tmp", alvo)
+            except Exception:
+                raise Erro("Essa imagem não abriu.", 404)
+    with open(alvo, "rb") as f:
+        return f.read()
+
+
+def data_da_foto(c, nome):
+    """O iPhone manda a foto com a data de hoje, entao vale a data gravada dentro dela."""
+    if nome.rsplit(".", 1)[-1].lower() not in ("jpg", "jpeg"):
+        return ""
+    try:
+        from PIL import Image
+        with Image.open(c) as im:
+            t = im.getexif().get_ifd(0x8769).get(36867)
+        return str(int(time.mktime(time.strptime(t, "%Y:%m:%d %H:%M:%S"))))
+    except Exception:
+        return ""
+
+
+TEXTOS = set("txt md csv json xml html css js ts py sh yml yaml ini conf cfg log gd properties toml srt lua sql".split())
+
+
+def ler_texto(p):
+    c = caminho(p)
+    if not os.path.isfile(c):
+        raise Erro("Esse arquivo não existe mais.", 404)
+    if c.rsplit(".", 1)[-1].lower() not in TEXTOS or os.path.getsize(c) > 1_000_000:
+        raise Erro("Esse arquivo não abre no editor.")
+    try:
+        with open(c, encoding="utf-8", newline="") as f:
+            return {"texto": f.read(), "versao": str(os.stat(c).st_mtime_ns)}
+    except UnicodeDecodeError:
+        raise Erro("Esse arquivo não é um texto comum.")
+
+
+def gravar_texto(d):
+    texto, c = str(d.get("texto", "")), caminho(d.get("p"))
+    dados = texto.encode()
+    if len(dados) > 1_000_000 or c.rsplit(".", 1)[-1].lower() not in TEXTOS:
+        raise Erro("O editor só salva textos de até 1 MB.")
+    existe = os.path.isfile(c)
+    if d.get("novo") and os.path.lexists(c):
+        raise Erro("Já existe algo com esse nome aqui.", 409)
+    if not d.get("novo") and (not existe or str(os.stat(c).st_mtime_ns) != d.get("versao")):
+        raise Erro("O arquivo mudou em outro lugar. Copia seu texto, fecha e abre de novo.", 409)
+    if not os.path.isdir(os.path.dirname(c)):
+        raise Erro("Essa pasta não existe mais.", 404)
+    tem_espaco(len(dados))
+    tmp = os.path.join(TEMP, secrets.token_hex(12))
+    with open(tmp, "wb") as f:
+        f.write(dados)
+    os.replace(tmp, c)
+    return {"versao": str(os.stat(c).st_mtime_ns)}
 
 
 def lixo():
-    saida = []
-    for i in os.listdir(LIXEIRA):
+    saida, base = [], lixeira_dir()
+    for i in os.listdir(base):
         try:
-            with open(os.path.join(LIXEIRA, i, "info.json"), encoding="utf-8") as f:
+            with open(os.path.join(base, i, "info.json"), encoding="utf-8") as f:
                 saida.append({"id": i, **json.load(f)})
         except (OSError, ValueError):
             continue
@@ -433,25 +682,180 @@ def lixo():
 
 def para_lixeira(p):
     c = item(p)
-    i = secrets.token_hex(8)
-    d = os.path.join(LIXEIRA, i)
+    d = os.path.join(lixeira_dir(), secrets.token_hex(8))
     os.mkdir(d)
     with open(os.path.join(d, "info.json"), "w", encoding="utf-8") as f:
-        json.dump({"nome": os.path.basename(c), "de": os.path.relpath(os.path.dirname(c), ARQUIVOS), "quando": time.time()}, f)
+        json.dump({"nome": os.path.basename(c), "de": relativo(os.path.dirname(c)) or ".", "quando": time.time()}, f)
     os.rename(c, os.path.join(d, "item"))
 
 
 def da_lixeira(i, apagar):
-    if not re.fullmatch(r"[0-9a-f]{16}", str(i)) or not os.path.isdir(os.path.join(LIXEIRA, i)):
+    d = os.path.join(lixeira_dir(), str(i))
+    if not re.fullmatch(r"[0-9a-f]{16}", str(i)) or not os.path.isdir(d):
         raise Erro("Isso não está mais na lixeira.", 404)
-    d = os.path.join(LIXEIRA, i)
     if not apagar:
         with open(os.path.join(d, "info.json"), encoding="utf-8") as f:
             info = json.load(f)
-        destino = caminho(info["de"])
+        destino = caminho("" if info["de"] == "." else info["de"])
         os.makedirs(destino, exist_ok=True)
         os.rename(os.path.join(d, "item"), sem_repetir(destino, info["nome"]))
     shutil.rmtree(d)
+
+
+class Tarefas:
+    """Zip, extrair e baixar por link rodam em segundo plano, uma por conta."""
+    def __init__(self):
+        self.lista = {}
+
+    def iniciar(self, nome, func):
+        uid = usuario()
+        with trava:
+            if self.lista.get(uid, {}).get("fase") == "rodando":
+                raise Erro("Espera a tarefa anterior terminar.", 409)
+            t = self.lista[uid] = {"id": secrets.token_hex(4), "nome": nome, "fase": "rodando", "pct": 0, "erro": ""}
+
+        def rodar():
+            ctx.uid = uid
+            tmp = os.path.join(TEMP, "t-" + secrets.token_hex(10))
+            ocupados.add(tmp)
+            try:
+                func(t, tmp)
+                t.update(fase="pronto", pct=100)
+            except Erro as e:
+                t.update(fase="erro", erro=str(e))
+            except Exception as e:
+                t.update(fase="erro", erro="Não deu certo: " + (getattr(e, "strerror", None) or type(e).__name__))
+            finally:
+                cotas.pop(uid, None)
+                ocupados.discard(tmp)
+                shutil.rmtree(tmp, ignore_errors=True) if os.path.isdir(tmp) else os.path.exists(tmp) and os.remove(tmp)
+        threading.Thread(target=rodar, daemon=True).start()
+
+
+tarefas = Tarefas()
+
+
+def compactar(ps, pasta):
+    cs, destino = [caminho(p) for p in ps], caminho(pasta)
+    if any(c == raiz() or not os.path.exists(c) for c in cs) or not os.path.isdir(destino):
+        raise Erro("Esse arquivo não existe mais.", 404)
+    nome = (os.path.splitext(os.path.basename(cs[0]))[0] if len(cs) == 1 else "Arquivos") + ".zip"
+
+    def func(t, tmp):
+        arqs = []
+        for c in cs:
+            base = os.path.dirname(c)
+            if os.path.isfile(c):
+                arqs.append((c, os.path.basename(c)))
+            for d, _, ns in os.walk(c):
+                arqs += [(os.path.join(d, n), os.path.relpath(os.path.join(d, n), base)) for n in ns if os.path.isfile(os.path.join(d, n)) and not os.path.islink(os.path.join(d, n))]
+        total, feito = sum(os.path.getsize(a) for a, _ in arqs) or 1, 0
+        tem_espaco(total)
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=1, strict_timestamps=False) as z:
+            for a, n in arqs:
+                z.write(a, n)
+                feito += os.path.getsize(a)
+                t["pct"] = min(99, int(100 * feito / total))
+        os.rename(tmp, sem_repetir(destino, nome))
+    tarefas.iniciar("Compactando " + nome, func)
+
+
+def extrair(p):
+    c = item(p)
+    if not c.lower().endswith(".zip"):
+        raise Erro("Só dá pra extrair arquivos .zip.")
+    destino, nome = os.path.dirname(c), os.path.splitext(os.path.basename(c))[0]
+
+    def func(t, tmp):
+        try:
+            z = zipfile.ZipFile(c)
+        except zipfile.BadZipFile:
+            raise Erro("Esse .zip está com defeito.")
+        with z:
+            itens = [i for i in z.infolist() if not i.is_dir()]
+            if len(itens) > 50_000:
+                raise Erro("Esse .zip tem arquivos demais.")
+            total, feito, limite = sum(i.file_size for i in itens) or 1, 0, sobra()
+            tem_espaco(total)
+            os.mkdir(tmp)
+            for i in itens:
+                partes = [x for x in i.filename.replace("\\", "/").split("/") if x not in ("", ".")]
+                if not partes or ".." in partes or (i.external_attr >> 16) & 0o170000 == 0o120000:
+                    continue  # nada de sair da pasta nem de atalhos
+                if i.flag_bits & 1:
+                    raise Erro("Esse .zip tem senha. Extrai no computador.")
+                alvo = os.path.join(tmp, *[nome_ok(x) for x in partes])
+                os.makedirs(os.path.dirname(alvo), exist_ok=True)
+                with z.open(i) as de, open(alvo, "wb") as para:
+                    while b := de.read(262144):
+                        feito += len(b)
+                        if feito > limite:
+                            raise Erro("Não cabe: acabou o espaço.")
+                        para.write(b)
+                        t["pct"] = min(99, int(100 * feito / total))
+        os.rename(tmp, sem_repetir(destino, nome))
+    tarefas.iniciar("Extraindo " + os.path.basename(c), func)
+
+
+def baixar_link(url, pasta):
+    url, destino = str(url or "").strip(), caminho(pasta)
+    try:
+        ok = urlsplit(url).scheme in ("http", "https") and urlsplit(url).hostname
+    except ValueError:
+        ok = False
+    if not ok or not os.path.isdir(destino):
+        raise Erro("Cola um link que comece com http:// ou https://")
+
+    def func(t, tmp):
+        try:
+            pedido = urllib.request.Request(url, headers={"User-Agent": "MV-OS"})
+            with urllib.request.urlopen(pedido, timeout=60) as r, open(tmp, "wb") as f:
+                nome = r.headers.get_filename() or unquote(os.path.basename(urlsplit(r.url).path)) or "arquivo"
+                t["nome"] = "Baixando " + nome[:80]
+                total, feito, limite = int(r.headers.get("Content-Length") or 0), 0, sobra()
+                tem_espaco(total)
+                while b := r.read(262144):
+                    feito += len(b)
+                    if feito > limite:
+                        raise Erro("Não cabe: acabou o espaço.")
+                    f.write(b)
+                    t["pct"] = min(99, int(100 * feito / total)) if total else 0
+                if total and feito != total:
+                    raise Erro("O download parou no meio.")
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ValueError) as e:
+            raise Erro(f"O site respondeu com erro {e.code}." if isinstance(e, urllib.error.HTTPError) else "Não consegui baixar desse link.")
+        os.rename(tmp, sem_repetir(destino, nome_ok(re.sub(r"[/\\\x00-\x1f]", "_", nome)[:150])))
+    tarefas.iniciar("Baixando de " + urlsplit(url).hostname, func)
+
+
+def processos():
+    """Memoria usada, somada por programa."""
+    soma = {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        t = ler(f"/proc/{pid}/status")
+        m = re.search(r"^VmRSS:\s+(\d+)", t, re.M)
+        if m:
+            n = re.search(r"^Name:\s+(.+)", t, re.M)[1]
+            q = soma.setdefault(n, [0, 0])
+            q[0] += int(m[1]) * 1024
+            q[1] += 1
+    return [{"nome": n, "ram": r, "n": q} for n, (r, q) in sorted(soma.items(), key=lambda x: -x[1][0])[:10]]
+
+
+def alertas(e):
+    a = []
+    if e["disco"]["usado"] > .92 * e["disco"]["total"]:
+        a.append("O disco está quase cheio. Libera espaço em Monitor > Espaço.")
+    if (e["temp"] or 0) >= 92:
+        a.append(f"O processador está muito quente ({e['temp']} °C). Confere se a ventoinha não está tampada.")
+    b = copia.info
+    if b.get("config", {}).get("uuid"):
+        st = b["estado"]
+        if st.get("erro"):
+            a.append("O último backup falhou: " + st["erro"])
+        elif b["config"].get("auto") and time.time() - (st.get("ultimo_ok") or 0) > 3 * 86400 and not st.get("rodando"):
+            a.append("Faz mais de 3 dias que não tem backup novo.")
+    return a
 
 
 def discos():
@@ -464,7 +868,22 @@ def discos():
         return []
 
 
+def estado_membro():
+    cfg = ler_config()
+    m, (usado, lim) = cfg["membros"][usuario()], cota()
+    return {"versao": VERSAO, "host": socket.gethostname(), "conta": m["nome"], "visual": visual(), "tarefa": tarefas.lista.get(usuario()),
+            "papel": f"/papel?v={int(os.path.getmtime(papel()))}&b={bilhete('//papel')}" if os.path.exists(papel()) else "",
+            "cota": {"usado": usado, "limite": lim}, "links": cfg.get("apps", []), "apps": [a for a in apps.ver() if a["estado"] == "running"],
+            "servicos": [], "jobs": {}, "avisos": []}
+
+
 def estado():
+    e = estado_dono()
+    e["avisos"] = alertas(e)
+    return e
+
+
+def estado_dono():
     mem = {l.split(":")[0]: int(l.split()[1]) * 1024 for l in ler("/proc/meminfo").splitlines() if ":" in l}
     d = shutil.disk_usage("/")
     return {
@@ -473,10 +892,15 @@ def estado():
         "disco": {"usado": d.total - d.free, "total": d.total},
         "rede": {"baixa": medidor.baixa, "sobe": medidor.sobe}, "ligado": float(ler("/proc/uptime", "0").split()[0]),
         "servicos": [{"id": k, "nome": s["nome"], "ok": porta_aberta(s["porta"]), "reinicia": s["reinicia"]} for k, s in SERVICOS.items()],
-        "nucleos": os.cpu_count(), "links": ler_config().get("apps", []), "apps": apps.ver(), "docker": apps.erro, "jobs": apps.jobs,
+        "nucleos": os.cpu_count(), "conta": "", "tarefa": tarefas.lista.get(""), "links": ler_config().get("apps", []), "apps": apps.ver(), "docker": apps.erro, "jobs": apps.jobs,
         "atualizacao": atualizacao.ver(), "visual": visual(),
-        "papel": f"/papel?v={int(os.path.getmtime(PAPEL))}&b={bilhete('//papel')}" if os.path.exists(PAPEL) else "",
+        "papel": f"/papel?v={int(os.path.getmtime(papel()))}&b={bilhete('//papel')}" if os.path.exists(papel()) else "",
     }
+
+
+# Tudo que um membro pode usar. O que nao esta aqui e so do dono.
+LIVRES = {"/api/" + r for r in ("estado arquivos lixeira enviar papel pasta renomear mover excluir compartilhar buscar fotos texto "
+                                "compactar extrair tarefa visual senha sair").split()}
 
 
 class Painel(BaseHTTPRequestHandler):
@@ -507,11 +931,18 @@ class Painel(BaseHTTPRequestHandler):
         self.cabecalhos(status, tipo, len(corpo), [("Cache-Control", "no-store")])
         self.wfile.write(corpo)
 
-    def logado(self):
+    def logado(self, rota):
+        """Confere a sessao, assume a conta dela e barra os membros fora do que e deles."""
         with trava:
-            return sessoes.get(chave_sessao(self.headers.get("X-Liquid", "")), 0) > time.time()
+            fim, uid = sessoes.get(chave_sessao(self.headers.get("X-Liquid", "")), (0, ""))
+        if fim < time.time() or (uid and uid not in ler_config().get("membros", {})):
+            raise Erro("login", 401)
+        ctx.uid = uid
+        if uid and rota not in LIVRES:
+            raise Erro("Só o dono do servidor pode fazer isso.", 403)
 
     def tratar(self, func):
+        ctx.uid = ""
         try:
             url = urlsplit(self.path)
             func(url.path, {k: v[0] for k, v in parse_qs(url.query).items()})
@@ -539,18 +970,40 @@ class Painel(BaseHTTPRequestHandler):
         if rota == "/arquivo":
             return self.arquivo(q)
         if rota == "/papel":
-            if not bilhete_ok("//papel", q.get("b", "")) or not os.path.exists(PAPEL):
+            if not bilhete_ok("//papel", q) or not os.path.exists(papel()):
                 raise Erro("Não encontrado", 404)
-            with open(PAPEL, "rb") as f:
+            with open(papel(), "rb") as f:
                 dados = f.read()
             self.cabecalhos(200, "image/jpeg", len(dados), [("Cache-Control", "private, max-age=86400")])
             return self.wfile.write(dados)
-        if not self.logado():
-            raise Erro("login", 401)
+        if rota == "/mini":
+            rel = q.get("p", "")
+            if not bilhete_ok(rel, q):
+                raise Erro("Esse link venceu.", 403)
+            dados = miniatura(caminho(rel), "g" in q)
+            self.cabecalhos(200, "image/jpeg", len(dados), [("Cache-Control", "private, max-age=86400")])
+            return self.wfile.write(dados)
+        if rota == "/icone.png":
+            with open(os.path.join(BASE, "icone.b64")) as f:
+                return self.enviar(base64.b64decode(f.read()), tipo="image/png")
+        self.logado(rota)
         if rota == "/api/estado":
-            return self.enviar(estado())
+            return self.enviar(estado_membro() if usuario() else estado())
         if rota == "/api/arquivos":
             return self.enviar(listar(q.get("p")))
+        if rota == "/api/buscar":
+            return self.enviar(buscar(q.get("q")))
+        if rota == "/api/fotos":
+            return self.enviar(fotos())
+        if rota == "/api/texto":
+            return self.enviar(ler_texto(q.get("p")))
+        if rota == "/api/monitor":
+            return self.enviar({"passado": list(medidor.passado), "processos": processos()})
+        if rota == "/api/contas":
+            ms = []
+            for i, m in ler_config().get("membros", {}).items():
+                ms.append({"id": i, "nome": m["nome"], "cota": m.get("cota", 0), "usado": tamanho_de(os.path.join(MEMBROS, i), os.path.join(RAIZ, "lixeiras", i))})
+            return self.enviar(ms)
         if rota == "/api/lixeira":
             return self.enviar(lixo())
         if rota == "/api/loja":
@@ -567,7 +1020,7 @@ class Painel(BaseHTTPRequestHandler):
 
     def arquivo(self, q):
         rel = q.get("p", "")
-        if not bilhete_ok(rel, q.get("b", "")):
+        if not bilhete_ok(rel, q):
             raise Erro("Esse link venceu. Volta no painel e abre de novo.", 403)
         c = caminho(rel)
         nome = os.path.basename(c)
@@ -609,7 +1062,7 @@ class Painel(BaseHTTPRequestHandler):
                 resta -= len(b)
 
     def zipar(self, c, nome):
-        self.cabecalhos(200, "application/zip", None, [("Content-Disposition", f"attachment; filename*=UTF-8''{quote((nome if c != ARQUIVOS else 'Meus arquivos') + '.zip', safe='')}")])
+        self.cabecalhos(200, "application/zip", None, [("Content-Disposition", f"attachment; filename*=UTF-8''{quote(nome + '.zip', safe='')}")])
         with zipfile.ZipFile(self.wfile, "w", zipfile.ZIP_STORED, strict_timestamps=False) as z:
             for pasta, _, nomes in os.walk(c):
                 for n in nomes:
@@ -618,8 +1071,7 @@ class Painel(BaseHTTPRequestHandler):
                         z.write(a, os.path.relpath(a, os.path.dirname(c)))
 
     def put(self, rota, q):
-        if not self.logado():
-            raise Erro("login", 401)
+        self.logado(rota)
         if rota == "/api/papel":
             n = self.headers.get("Content-Length", "")
             if not n.isdigit() or int(n) > 12_000_000:
@@ -627,9 +1079,9 @@ class Painel(BaseHTTPRequestHandler):
             dados = self.rfile.read(int(n))
             if not dados.startswith(b"\xff\xd8\xff"):
                 raise Erro("Essa imagem não abriu. Tenta uma foto JPG ou PNG.")
-            with open(PAPEL + ".tmp", "wb") as f:
+            with open(papel() + ".tmp", "wb") as f:
                 f.write(dados)
-            os.replace(PAPEL + ".tmp", PAPEL)
+            os.replace(papel() + ".tmp", papel())
             return self.enviar(self.salvar_visual({"fundo": "papel"}))
         if rota != "/api/enviar":
             raise Erro("Não encontrado", 404)
@@ -640,17 +1092,16 @@ class Painel(BaseHTTPRequestHandler):
             partes = [nome_ok(x) for x in q["sub"].split("/")]
             if len(partes) > 30:
                 raise Erro("Pastas demais uma dentro da outra.")
+            livre_aqui(pasta, partes[0])
             pasta = os.path.join(pasta, *partes)
             os.makedirs(pasta, exist_ok=True)
         tam = self.headers.get("Content-Length", "")
         if not tam.isdigit():
             raise Erro("Faltou o tamanho do arquivo.", 411)
         resta = int(tam)
-        if shutil.disk_usage(ARQUIVOS).free - resta < RESERVA:
-            self.close_connection = True
-            raise Erro("Não cabe: o disco precisa ficar com pelo menos 3 GB livres.", 507)
+        tem_espaco(resta)
         tmp = os.path.join(TEMP, secrets.token_hex(12))
-        enviando.add(tmp)
+        ocupados.add(tmp)
         try:
             with open(tmp, "xb") as f:
                 while resta:
@@ -661,16 +1112,22 @@ class Painel(BaseHTTPRequestHandler):
                     resta -= len(b)
             with trava:
                 final = sem_repetir(pasta, nome)
+                quando = data_da_foto(tmp, nome) or q.get("data", "")  # data original, pra galeria ficar em ordem
+                if quando.isdigit() and 0 < int(quando) < time.time() + 86400:
+                    os.utime(tmp, (int(quando), int(quando)))
                 os.rename(tmp, final)
+            cotas.pop(usuario(), None)
         finally:
-            enviando.discard(tmp)
+            ocupados.discard(tmp)
             if os.path.exists(tmp):
                 os.remove(tmp)
         self.enviar({"nome": os.path.basename(final)})
 
     def post(self, rota, q):
+        if rota != "/api/entrar":
+            self.logado(rota)
         n = self.headers.get("Content-Length", "0")
-        if not n.isdigit() or int(n) > 200_000:
+        if not n.isdigit() or int(n) > (3_000_000 if rota == "/api/texto" else 200_000):
             raise Erro("Pedido grande demais.", 413)
         try:
             d = json.loads(self.rfile.read(int(n)) or b"{}")
@@ -680,10 +1137,11 @@ class Painel(BaseHTTPRequestHandler):
             raise Erro("Pedido inválido.")
         if rota == "/api/entrar":
             return self.entrar(d)
-        if not self.logado():
-            raise Erro("login", 401)
         acao = {"/api/sair": self.sair, "/api/senha": self.senha, "/api/atualizar": self.atualizar, "/api/visual": self.salvar_visual, "/api/backup": self.backup,
-                "/api/rede": self.rede, "/api/energia": self.energia, "/api/compartilhar": self.compartilhar, "/api/servico": self.servico, "/api/links/criar": self.criar_link,
+                "/api/rede": self.rede, "/api/energia": self.energia, "/api/compartilhar": self.compartilhar,
+                "/api/contas": self.contas, "/api/texto": gravar_texto, "/api/extrair": lambda d: extrair(d.get("p")),
+                "/api/compactar": lambda d: compactar(self.lista_de(d), d.get("pasta")), "/api/baixar-link": lambda d: baixar_link(d.get("url"), d.get("p")),
+                "/api/tarefa": self.dispensar, "/api/servico": self.servico, "/api/links/criar": self.criar_link,
                 "/api/links/remover": self.remover_link, "/api/pasta": self.pasta, "/api/renomear": self.renomear, "/api/mover": self.mover,
                 "/api/excluir": self.excluir, "/api/lixeira": self.lixeira, "/api/app": self.app, "/api/instalar": self.instalar,
                 "/api/medir": lambda d: tamanhos.ver(True), "/api/limpar": lambda d: {"texto": ajudante("limpar").strip()}}.get(rota)
@@ -691,7 +1149,58 @@ class Painel(BaseHTTPRequestHandler):
             raise Erro("Não encontrado", 404)
         self.enviar(acao(d) or {"ok": True})
 
-    def conferir(self, senha):
+    def dispensar(self, d):
+        with trava:
+            if tarefas.lista.get(usuario(), {}).get("fase") != "rodando":
+                tarefas.lista.pop(usuario(), None)
+
+    def contas(self, d):
+        acao, i = d.get("acao"), str(d.get("id", ""))
+        senha, cota_gb = str(d.get("senha", "")), d.get("cota", 0)
+        if not isinstance(cota_gb, int) or not 0 <= cota_gb <= 100_000:
+            raise Erro("O espaço precisa ser um número de GB.")
+        if (acao == "criar" or senha) and len(senha) < 8:
+            raise Erro("A senha precisa de pelo menos 8 caracteres.")
+        with trava:
+            cfg = ler_config()
+            ms = cfg.setdefault("membros", {})
+            if acao == "criar":
+                nome = re.sub(r"\s+", " ", str(d.get("nome", ""))).strip()[:24]
+                if not re.fullmatch(r"[\w .-]{2,24}", nome) or nome.lower() == "dono" or any(simples(m["nome"]) == simples(nome) for m in ms.values()):
+                    raise Erro("Esse nome não pode ser usado ou já existe.")
+                if len(ms) >= 20:
+                    raise Erro("O limite é de 20 contas.")
+                i = secrets.token_hex(6)
+                ms[i] = {"nome": nome}
+                for p in PASTAS:
+                    os.makedirs(os.path.join(MEMBROS, i, p), exist_ok=True)
+            elif i not in ms:
+                raise Erro("Essa conta não existe mais.", 404)
+            if acao == "apagar":
+                del ms[i]
+            elif acao in ("criar", "editar"):
+                ms[i]["cota"] = cota_gb
+                if senha:
+                    ms[i]["sal"] = secrets.token_hex(16)
+                    ms[i]["hash"] = gerar_hash(senha, ms[i]["sal"])
+            else:
+                raise Erro("Ação desconhecida.")
+            salvar_config(cfg)
+            if acao == "apagar" or senha:
+                for k in [k for k, v in sessoes.items() if v[1] == i]:
+                    del sessoes[k]
+                guardar_sessoes()
+        if acao == "apagar":  # os arquivos vao pra lixeira do dono, nada some na hora
+            c = os.path.join(MEMBROS, i)
+            if os.path.isdir(c):
+                x = os.path.join(LIXEIRA, secrets.token_hex(8))
+                os.mkdir(x)
+                with open(os.path.join(x, "info.json"), "w", encoding="utf-8") as f:
+                    json.dump({"nome": "Conta de " + str(d.get("nome") or i)[:24].replace("/", "_"), "de": ".", "quando": time.time()}, f)
+                os.rename(c, os.path.join(x, "item"))
+            shutil.rmtree(os.path.join(RAIZ, "lixeiras", i), ignore_errors=True)
+
+    def conferir(self, senha, uid=""):
         ip, agora = self.client_address[0], time.time()
         with trava:
             recentes = [t for t in falhas.get(ip, []) if agora - t < 300]
@@ -699,18 +1208,24 @@ class Painel(BaseHTTPRequestHandler):
                 raise Erro("Muitas tentativas. Espera 5 minutos.", 429)
             falhas[ip] = recentes + [agora]  # conta antes de testar
         cfg = ler_config()
-        if not cfg.get("hash") or not hmac.compare_digest(gerar_hash(str(senha or ""), cfg["sal"]), cfg["hash"]):
-            raise Erro("Senha errada. Tenta de novo.", 403)
+        dono = cfg.get("membros", {}).get(uid) if uid else cfg
+        # conta inexistente gasta o mesmo tempo, pra ninguem descobrir os nomes
+        certo = hmac.compare_digest(gerar_hash(str(senha or ""), (dono or {}).get("sal", "00" * 16)), (dono or {}).get("hash", "x"))
+        if not certo:
+            raise Erro("Usuário ou senha errados. Tenta de novo." if uid or cfg.get("membros") else "Senha errada. Tenta de novo.", 403)
         with trava:
             falhas.pop(ip, None)
 
     def entrar(self, d):
-        self.conferir(d.get("senha"))
+        nome, uid = simples(str(d.get("usuario", "")).strip()), ""
+        if nome and nome != "dono":
+            uid = next((i for i, m in ler_config().get("membros", {}).items() if simples(m["nome"]) == nome), "-")
+        self.conferir(d.get("senha"), uid)
         t, agora = secrets.token_urlsafe(32), time.time()
         with trava:
-            for velha in [k for k, v in sessoes.items() if v < agora]:
+            for velha in [k for k, v in sessoes.items() if v[0] < agora]:
                 del sessoes[velha]
-            sessoes[chave_sessao(t)] = agora + DURACAO
+            sessoes[chave_sessao(t)] = [agora + DURACAO, uid]
             guardar_sessoes()
         self.enviar({"sessao": t})
 
@@ -723,27 +1238,29 @@ class Painel(BaseHTTPRequestHandler):
         nova = str(d.get("nova", ""))
         if len(nova) < 8:
             raise Erro("A senha nova precisa de pelo menos 8 caracteres.")
-        self.conferir(d.get("atual"))
+        self.conferir(d.get("atual"), usuario())
         with trava:
             cfg = ler_config()
-            cfg["sal"] = secrets.token_hex(16)
-            cfg["hash"] = gerar_hash(nova, cfg["sal"])
+            g = gaveta(cfg)
+            g["sal"] = secrets.token_hex(16)
+            g["hash"] = gerar_hash(nova, g["sal"])
             salvar_config(cfg)
             minha = chave_sessao(self.headers.get("X-Liquid", ""))
             global CHAVE
-            CHAVE = secrets.token_bytes(32)  # trocar a senha tambem cancela os links compartilhados
-            cfg["chave"] = CHAVE.hex()
-            salvar_config(cfg)
-            for k in [k for k in sessoes if k != minha]:
+            if not usuario():
+                CHAVE = secrets.token_bytes(32)  # trocar a senha do dono tambem cancela os links compartilhados
+                cfg["chave"] = CHAVE.hex()
+                salvar_config(cfg)
+            for k in [k for k, v in sessoes.items() if k != minha and v[1] == usuario()]:
                 del sessoes[k]
             guardar_sessoes()
 
     def salvar_visual(self, d):
         with trava:
             cfg = ler_config()
-            cfg["visual"] = dict(VISUAL) if d.get("padrao") else validar_visual(d)
+            novo = gaveta(cfg)["visual"] = dict(VISUAL) if d.get("padrao") else validar_visual(d)
             salvar_config(cfg)
-        return {"visual": cfg["visual"]}
+        return {"visual": novo}
 
     def backup(self, d):
         if d.get("acao") == "iniciar":
@@ -768,11 +1285,11 @@ class Painel(BaseHTTPRequestHandler):
     def compartilhar(self, d):
         c = caminho(d.get("p"))
         dias = d.get("dias")
-        if c == ARQUIVOS or not os.path.exists(c):
+        if c == raiz() or not os.path.exists(c):
             raise Erro("Esse arquivo não existe mais.", 404)
         if dias not in (1, 7, 30):
             raise Erro("Escolhe por quanto tempo o link vale.")
-        rel = os.path.relpath(c, ARQUIVOS)
+        rel = relativo(c)
         return {"link": f"/arquivo?p={quote(rel)}&b={bilhete(rel, dias * 86400)}"}
 
     def atualizar(self, d):
@@ -822,14 +1339,15 @@ class Painel(BaseHTTPRequestHandler):
             salvar_config(cfg)
 
     def pasta(self, d):
-        alvo = os.path.join(caminho(d.get("p")), nome_ok(d.get("nome")))
+        onde = caminho(d.get("p"))
+        alvo = os.path.join(onde, livre_aqui(onde, nome_ok(d.get("nome"))))
         if os.path.lexists(alvo):
             raise Erro("Já existe algo com esse nome aqui.", 409)
         os.mkdir(alvo)
 
     def renomear(self, d):
         c = item(d.get("p"))
-        alvo = os.path.join(os.path.dirname(c), nome_ok(d.get("nome")))
+        alvo = os.path.join(os.path.dirname(c), livre_aqui(os.path.dirname(c), nome_ok(d.get("nome"))))
         if alvo != c:
             if os.path.lexists(alvo):
                 raise Erro("Já existe algo com esse nome aqui.", 409)
@@ -859,9 +1377,10 @@ class Painel(BaseHTTPRequestHandler):
 
     def lixeira(self, d):
         if d.get("acao") == "esvaziar":
-            for i in os.listdir(LIXEIRA):
-                shutil.rmtree(os.path.join(LIXEIRA, i), ignore_errors=True)
-            tamanhos.ver(True)
+            for i in os.listdir(lixeira_dir()):
+                shutil.rmtree(os.path.join(lixeira_dir(), i), ignore_errors=True)
+            if not usuario():
+                tamanhos.ver(True)
         elif d.get("acao") in ("restaurar", "apagar"):
             da_lixeira(d.get("id"), d["acao"] == "apagar")
         else:
@@ -906,13 +1425,21 @@ if __name__ == "__main__":
     if "--senha" in sys.argv:
         definir_senha()
         sys.exit()
-    for p in (ARQUIVOS, LIXEIRA, TEMP, *(os.path.join(ARQUIVOS, x) for x in PASTAS)):
+    for p in (ARQUIVOS, LIXEIRA, TEMP, MEMBROS, MINIS, COMPARTILHADO, *(os.path.join(ARQUIVOS, x) for x in PASTAS)):
         os.makedirs(p, exist_ok=True)
     for x in os.listdir(TEMP):  # sobras de envios interrompidos
-        os.remove(os.path.join(TEMP, x))
+        x = os.path.join(TEMP, x)
+        shutil.rmtree(x, ignore_errors=True) if os.path.isdir(x) else os.remove(x)
+    for x in os.scandir(MINIS):  # miniaturas com mais de 90 dias sao refeitas se precisar
+        if x.stat().st_mtime < time.time() - 90 * 86400:
+            os.remove(x.path)
     try:
-        with open(SESSOES) as f:
-            sessoes.update({k: v for k, v in json.load(f).items() if v > time.time()})
+        antigo = os.path.join(DADOS, "sessoes.json")  # formato da 1.0
+        with open(SESSOES if os.path.exists(SESSOES) else antigo) as f:
+            for k, v in json.load(f).items():
+                v = v if isinstance(v, list) else [v, ""]
+                if v[0] > time.time():
+                    sessoes[k] = v
     except (OSError, ValueError):
         pass
     threading.Thread(target=medidor.rodar, daemon=True).start()
@@ -922,6 +1449,6 @@ if __name__ == "__main__":
         salvar_config(cfg)
     CHAVE = bytes.fromhex(cfg["chave"])
     threading.Thread(target=atualizacao.rodar, daemon=True).start()
-    threading.Thread(target=Backup().rodar, daemon=True).start()
+    threading.Thread(target=copia.rodar, daemon=True).start()
     ThreadingHTTPServer.daemon_threads = True
     ThreadingHTTPServer(("0.0.0.0", PORTA), Painel).serve_forever()

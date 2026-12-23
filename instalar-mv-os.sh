@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# MV OS 1.0 - painel para Ubuntu Server
-# Novidade: Personalização completa: papel de parede, cores, modo claro, ícones e ordem dos apps
-# Novidade: Backup automático em HD externo
-# Novidade: Pasta de rede, links de compartilhamento e envio de pastas inteiras
-# Novidade: Atualizações pela internet
+# MV OS 1.1 - painel para Ubuntu Server
+# Novidade: Contas pra família, cada uma com seus arquivos, sua senha e seu limite de espaço
+# Novidade: Fotos organizadas por mês, inclusive as do iPhone
+# Novidade: Busca, editor de texto, compactar e extrair .zip, e baixar de um link
+# Novidade: Monitor com gráficos das últimas 24 horas e avisos na tela inicial
 #
 #   Instalar:      sudo bash instalar-mv-os.sh
 #   Atualizar pela rede:  sudo bash instalar-mv-os.sh --repo SEU-USUARIO/mv-os
@@ -58,6 +58,9 @@ if ! command -v docker >/dev/null; then
   apt-get update -qq && apt-get install -y docker.io >/dev/null
 fi
 command -v rsync >/dev/null || { apt-get update -qq && apt-get install -y rsync >/dev/null; }
+# Leitor de imagens da galeria. Se nao instalar, o resto continua funcionando
+python3 -c "import PIL" 2>/dev/null || { apt-get -o DPkg::Lock::Timeout=60 update -qq && apt-get -o DPkg::Lock::Timeout=60 install -y python3-pil; } >/dev/null 2>&1 || echo "Aviso: a galeria vai ficar sem miniaturas."
+python3 -c "import pillow_heif" 2>/dev/null || apt-get -o DPkg::Lock::Timeout=60 install -y python3-pillow-heif >/dev/null 2>&1 || true
 systemctl enable --now docker >/dev/null 2>&1 || echo "Aviso: o Docker nao ligou, entao a loja de apps nao vai funcionar ainda."
 id liquidos >/dev/null 2>&1 || useradd --system --no-create-home --home-dir "$DADOS" --shell /usr/sbin/nologin liquidos
 rm -rf "$PASTA.antigo"; [ ! -d "$PASTA" ] || cp -a "$PASTA" "$PASTA.antigo"  # pra voltar se der errado
@@ -67,15 +70,15 @@ install -d -o liquidos -g liquidos -m 755 "$RAIZ"
 cat > "$PASTA/server.py" <<'FIM_MVOS_ARQUIVO'
 #!/usr/bin/env python3
 """MV OS - painel para Ubuntu Server. So usa a biblioteca padrao do Python."""
-import getpass, hashlib, hmac, json, mimetypes, os, re, secrets, shutil, socket, subprocess, sys, threading, time, zipfile
+import base64, collections, getpass, hashlib, hmac, http.client, json, mimetypes, os, re, secrets, shutil, socket, subprocess, sys, threading, time, unicodedata, urllib.error, urllib.request, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-VERSAO = "1.0"
+VERSAO = "1.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
-SESSOES = os.path.join(DADOS, "sessoes.json")
+SESSOES = os.path.join(DADOS, "sessoes2.json")  # {chave: [validade, conta]}
 PORTA = int(os.environ.get("LIQUID_PORTA", "8090"))
 DURACAO = 7 * 24 * 3600
 trava = threading.Lock()
@@ -83,11 +86,13 @@ sessoes, falhas = {}, {}
 
 RAIZ = os.environ.get("LIQUID_ARQUIVOS", "/srv/liquidos")
 ARQUIVOS, LIXEIRA, TEMP = (os.path.join(RAIZ, p) for p in ("arquivos", "lixeira", "enviando"))
+MEMBROS, MINIS = os.path.join(RAIZ, "membros"), os.path.join(RAIZ, "miniaturas")
+COMUM = "Compartilhado"  # todas as contas usam essa pasta juntas
+COMPARTILHADO = os.path.join(ARQUIVOS, COMUM)
 PASTAS = ("Documentos", "Fotos", "Vídeos", "Músicas", "Livros")  # usadas pelos apps: nao dá pra renomear nem apagar
 RESERVA = 3 * 1024**3  # deixa 3 GB livres pro sistema e pro Minecraft
 AJUDANTE = ["sudo", "-n", BASE + "/ajudante.py"]
 CHAVE = secrets.token_bytes(32)  # trocada pela chave salva quando o painel liga
-PAPEL = os.path.join(DADOS, "papel")
 COR = re.compile(r"#[0-9a-f]{6}")
 VISUAL = {"nome": "MV OS", "modo": "escuro", "fundo": "mare", "cores": ["#0e5d66", "#7d3b30", "#0a3a50"], "destaque": "#ffd3a0", "vidro": 50, "escurecer": 30,
           "cantos": 22, "icones": "m", "menu": "lado", "fonte": "padrao", "relogio": "grande", "saudacao": "", "blocos": ["relogio", "sistema", "apps", "servicos"], "ordem": [], "ocultos": []}
@@ -175,7 +180,10 @@ class Medidor:
                 r, t = r + int(c[0]), t + int(c[8])
         return r, t
 
+    passado = collections.deque(maxlen=1440)  # um ponto por minuto, ultimas 24 horas
+
     def rodar(self):
+        somas, vezes = [0, 0, 0, 0], 0
         a, ra, ta = self._cpu(), self._rede(), time.monotonic()
         while True:
             time.sleep(2)
@@ -185,6 +193,12 @@ class Medidor:
             self.baixa = max(0, rb[0] - ra[0]) / (tb - ta)
             self.sobe = max(0, rb[1] - ra[1]) / (tb - ta)
             a, ra, ta = b, rb, tb
+            m = {l.split(":")[0]: int(l.split()[1]) for l in ler("/proc/meminfo").splitlines()[:5]}
+            somas = [x + y for x, y in zip(somas, (self.cpu, 100 * (1 - m["MemAvailable"] / m["MemTotal"]), self.baixa, self.sobe))]
+            vezes += 1
+            if vezes == 30:
+                self.passado.append([int(time.time())] + [round(x / 30, 1) for x in somas])
+                somas, vezes = [0, 0, 0, 0], 0
 
 
 medidor = Medidor()
@@ -306,7 +320,7 @@ class Atualizacao:
         while True:
             self.procurar()
             if self.info.get("tem") and ler_config().get("auto"):
-                while enviando or any(j["fase"] != "erro" for j in list(apps.jobs.values())):  # nao corta envios nem instalacoes
+                while ocupados or any(j["fase"] != "erro" for j in list(apps.jobs.values())):  # nao corta envios nem instalacoes
                     time.sleep(30)
                 try:
                     self.instalar()
@@ -316,7 +330,7 @@ class Atualizacao:
 
 
 atualizacao = Atualizacao()
-enviando = set()
+ocupados = set()  # envios e tarefas em andamento
 
 
 def guardar_sessoes():
@@ -333,11 +347,13 @@ def chave_sessao(t):
 
 class Backup:
     """Dispara a copia todo dia as 4h, ou assim que der se o servidor estava desligado."""
+    info = {}
+
     def rodar(self):
-        time.sleep(90)
+        time.sleep(20)
         while True:
             try:
-                b = json.loads(ajudante("backup-ver", tempo=60))
+                b = self.info = json.loads(ajudante("backup-ver", tempo=60))
                 st, agora = b["estado"], time.localtime()
                 hoje4 = time.mktime((*agora[:3], 4, 0, 0, 0, 0, -1))
                 alvo = hoje4 if time.time() >= hoje4 else hoje4 - 86400
@@ -348,8 +364,20 @@ class Backup:
             time.sleep(900)
 
 
+copia = Backup()
+
+
+def papel():
+    return os.path.join(DADOS, "papel" + ("-" + usuario() if usuario() else ""))
+
+
+def gaveta(cfg):
+    """Onde ficam as preferencias da conta atual."""
+    return cfg["membros"][usuario()] if usuario() else cfg
+
+
 def visual():
-    return {**VISUAL, **ler_config().get("visual", {})}
+    return {**VISUAL, **gaveta(ler_config()).get("visual", {})}
 
 
 def validar_visual(d):
@@ -372,7 +400,7 @@ def validar_visual(d):
         else:
             raise Erro("Essa opção de visual não é válida.")
     v["nome"] = v["nome"] or VISUAL["nome"]
-    if v["fundo"] == "papel" and not os.path.exists(PAPEL):
+    if v["fundo"] == "papel" and not os.path.exists(papel()):
         raise Erro("Envia uma imagem primeiro.")
     return v
 
@@ -402,6 +430,7 @@ class Tamanhos:
                     tipos[EXT.get(n.rsplit(".", 1)[-1].lower(), "Outros")] += t
                     grandes.append((t, os.path.relpath(c, ARQUIVOS)))
             grandes = sorted(grandes, reverse=True)[:8]
+            tipos["Contas da família"] = tamanho_de(MEMBROS, os.path.join(RAIZ, "lixeiras"))
             lix = sum(os.lstat(os.path.join(p, n)).st_size for p, _, ns in os.walk(LIXEIRA) for n in ns)
             try:
                 resto = json.loads(ajudante("tamanhos", tempo=900))
@@ -418,16 +447,48 @@ class Tamanhos:
 tamanhos = Tamanhos()
 
 
-# ---------- arquivos ----------
+# ---------- quem esta usando e onde ficam os arquivos dele ----------
+ctx = threading.local()  # cada pedido roda numa thread propria
+
+
+def usuario():
+    return getattr(ctx, "uid", "")  # "" e o dono
+
+
+def raiz():
+    return os.path.join(MEMBROS, usuario()) if usuario() else ARQUIVOS
+
+
+def lixeira_dir():
+    d = os.path.join(RAIZ, "lixeiras", usuario()) if usuario() else LIXEIRA
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def dentro(c, pasta):
+    return c == pasta or c.startswith(pasta + os.sep)
+
+
 def caminho(p):
-    """Transforma o caminho pedido num caminho real, sempre dentro da pasta de arquivos."""
-    p = str(p or "")
+    """Transforma o caminho pedido num caminho real, sempre dentro do que a pessoa pode ver."""
+    p = str(p or "").strip("/")
     if "\0" in p:
         raise Erro("Caminho inválido.")
-    real = os.path.realpath(os.path.join(ARQUIVOS, p.strip("/")))
-    if real != ARQUIVOS and not real.startswith(ARQUIVOS + os.sep):
+    if usuario() and (p == COMUM or p.startswith(COMUM + "/")):
+        base, real = COMPARTILHADO, os.path.realpath(os.path.join(ARQUIVOS, p))
+    else:
+        base = raiz()
+        real = os.path.realpath(os.path.join(base, p))
+    if not dentro(real, base):
         raise Erro("Caminho inválido.", 403)
     return real
+
+
+def relativo(c):
+    if usuario() and dentro(c, COMPARTILHADO):
+        return os.path.relpath(c, ARQUIVOS)
+    r = os.path.relpath(c, raiz())
+    return "" if r == "." else r
 
 
 def nome_ok(n):
@@ -437,34 +498,101 @@ def nome_ok(n):
     return n
 
 
+def livre_aqui(pasta, nome):
+    """A pasta compartilhada aparece na raiz dos membros, entao esse nome fica reservado la."""
+    if usuario() and pasta == raiz() and nome == COMUM:
+        raise Erro("Esse nome já é da pasta compartilhada.")
+    return nome
+
+
 def sem_repetir(pasta, nome):
-    base, ext = os.path.splitext(nome)
+    base, ext = os.path.splitext(livre_aqui(pasta, nome))
     novo, i = nome, 2
     while os.path.lexists(os.path.join(pasta, novo)):
         novo, i = f"{base} ({i}){ext}", i + 1
     return os.path.join(pasta, novo)
 
 
+def fixa(c):
+    return c in (raiz(), COMPARTILHADO) or (os.path.dirname(c) == raiz() and os.path.basename(c) in PASTAS)
+
+
 def item(p):
     """Um arquivo ou pasta que pode ser alterado (nao a raiz nem as pastas padrao)."""
     c = caminho(p)
-    if c == ARQUIVOS or (os.path.dirname(c) == ARQUIVOS and os.path.basename(c) in PASTAS):
-        raise Erro("Essa pasta é usada pelos apps, então ela fica onde está.")
+    if fixa(c):
+        raise Erro("Essa pasta é usada pelo sistema, então ela fica onde está.")
     if not os.path.exists(c):
         raise Erro("Esse arquivo não existe mais.", 404)
     return c
 
 
+def assinar(fim, rel, uid):
+    alvo = f"{fim}\n{rel}" if not uid else f"{fim}\n{uid}\0{rel}"
+    return f"{fim}." + hmac.new(CHAVE, alvo.encode(), "sha256").hexdigest()
+
+
 def bilhete(rel, vale=6 * 3600):
     """Link temporario, porque <img> e downloads nao mandam o cabecalho de login."""
     fim = (int(time.time()) // 3600 + 1) * 3600 + vale
-    return f"{fim}." + hmac.new(CHAVE, f"{fim}\n{rel}".encode(), "sha256").hexdigest()
+    return assinar(fim, rel, usuario()) + (f"&u={usuario()}" if usuario() else "")
 
 
-def bilhete_ok(rel, b):
+def bilhete_ok(rel, q):
+    """Confere o link e assume a conta de quem criou."""
+    b, uid = q.get("b", ""), q.get("u", "")
     fim, _, _ = b.partition(".")
-    return fim.isdigit() and int(fim) > time.time() and hmac.compare_digest(
-        b.encode(), (f"{fim}." + hmac.new(CHAVE, f"{fim}\n{rel}".encode(), "sha256").hexdigest()).encode())
+    if not (fim.isdigit() and int(fim) > time.time() and hmac.compare_digest(b.encode(), assinar(fim, rel, uid).encode())):
+        return False
+    if uid and uid not in ler_config().get("membros", {}):
+        return False
+    ctx.uid = uid
+    return True
+
+
+def ficha(c, st=None):
+    st = st or os.lstat(c)
+    d, nome, r = os.path.isdir(c), os.path.basename(c), relativo(c)
+    return {"nome": nome, "p": r, "pasta": d, "t": 0 if d else st.st_size, "data": st.st_mtime,
+            "tipo": "Pasta" if d else EXT.get(nome.rsplit(".", 1)[-1].lower(), "Outros"), "fixa": fixa(c), "b": bilhete(r)}
+
+
+def tamanho_de(*pastas):
+    t = 0
+    for p in pastas:
+        for d, _, ns in os.walk(p):
+            for n in ns:
+                try:
+                    t += os.lstat(os.path.join(d, n)).st_size
+                except OSError:
+                    pass
+    return t
+
+
+cotas = {}  # cache curto, porque somar os arquivos custa disco
+
+
+def cota():
+    """(usado, limite) da conta atual. Limite 0 quer dizer sem limite."""
+    if not usuario():
+        return 0, 0
+    lim = ler_config()["membros"][usuario()].get("cota", 0) * 1024**3
+    quando, usado = cotas.get(usuario(), (0, 0))
+    if time.monotonic() - quando > 20 or not quando:
+        usado = tamanho_de(raiz(), lixeira_dir())
+        cotas[usuario()] = time.monotonic(), usado
+    return usado, lim
+
+
+def sobra():
+    livre = max(0, shutil.disk_usage(ARQUIVOS).free - RESERVA)
+    usado, lim = cota()
+    return min(livre, max(0, lim - usado)) if lim else livre
+
+
+def tem_espaco(n):
+    if n > sobra():
+        raise Erro("Não cabe: acabou o espaço dessa conta ou do servidor.", 507)
 
 
 def listar(p):
@@ -475,23 +603,147 @@ def listar(p):
     with os.scandir(c) as it:
         for e in it:
             try:
-                st, d = e.stat(follow_symlinks=False), e.is_dir(follow_symlinks=False)
-                rel = os.path.relpath(e.path, ARQUIVOS)
-                itens.append({"nome": e.name, "p": rel, "pasta": d, "t": 0 if d else st.st_size, "data": st.st_mtime,
-                              "tipo": "Pasta" if d else EXT.get(e.name.rsplit(".", 1)[-1].lower(), "Outros"),
-                              "fixa": c == ARQUIVOS and e.name in PASTAS, "b": bilhete(rel)})
+                if not e.is_symlink():
+                    itens.append(ficha(e.path, e.stat(follow_symlinks=False)))
             except (OSError, UnicodeEncodeError):
                 continue
+    if usuario() and c == raiz():
+        itens.append(ficha(COMPARTILHADO))
     itens.sort(key=lambda i: (not i["pasta"], i["nome"].lower()))
-    livre = max(0, shutil.disk_usage(ARQUIVOS).free - RESERVA)
-    return {"p": "" if c == ARQUIVOS else os.path.relpath(c, ARQUIVOS), "itens": itens, "livre": livre}
+    return {"p": relativo(c), "itens": itens, "livre": sobra()}
+
+
+def andar():
+    """Todos os arquivos que a pessoa pode ver."""
+    for base in [raiz()] + ([COMPARTILHADO] if usuario() else []):
+        for d, ds, ns in os.walk(base):
+            yield d, ds, ns
+
+
+def simples(t):
+    return "".join(c for c in unicodedata.normalize("NFD", t.lower()) if not unicodedata.combining(c))
+
+
+def buscar(q):
+    q = simples(str(q or "").strip())
+    if len(q) < 2:
+        raise Erro("Escreve pelo menos 2 letras.")
+    achados = []
+    for d, ds, ns in andar():
+        for n in ds + ns:
+            if q in simples(n):
+                try:
+                    achados.append(ficha(os.path.join(d, n)))
+                except (OSError, UnicodeEncodeError):
+                    continue
+                if len(achados) >= 200:
+                    return achados
+    return achados
+
+
+def fotos():
+    l = []
+    for d, _, ns in andar():
+        for n in ns:
+            ext = n.rsplit(".", 1)[-1].lower()
+            if EXT.get(ext) in ("Fotos", "Vídeos") and ext != "svg":
+                try:
+                    l.append((os.lstat(os.path.join(d, n)).st_mtime, os.path.join(d, n)))
+                except OSError:
+                    continue
+    l.sort(reverse=True)
+    return {"total": len(l), "itens": [ficha(c) for _, c in l[:3000]]}
+
+
+vez_mini = threading.Semaphore(1)  # uma miniatura por vez, pra nao pesar no processador
+
+
+def miniatura(c, grande):
+    try:
+        from PIL import Image, ImageOps
+        try:
+            import pillow_heif
+            pillow_heif.register_heif_opener()
+        except ImportError:
+            pass
+    except ImportError:
+        raise Erro("Falta o leitor de imagens.", 404)
+    st = os.stat(c)
+    chave = hashlib.sha256(f"{c}\0{st.st_mtime_ns}\0{st.st_size}\0{grande}".encode()).hexdigest()
+    alvo = os.path.join(MINIS, chave + ".jpg")
+    if not os.path.exists(alvo):
+        with vez_mini:
+            try:
+                Image.MAX_IMAGE_PIXELS = 80_000_000
+                with Image.open(c) as im:
+                    if im.width * im.height > 80_000_000:
+                        raise ValueError
+                    lado = 1800 if grande else 360
+                    im.draft("RGB", (lado, lado))
+                    im = ImageOps.exif_transpose(im)
+                    im.thumbnail((lado, lado))
+                    im.convert("RGB").save(alvo + ".tmp", "JPEG", quality=84 if grande else 76)
+                os.replace(alvo + ".tmp", alvo)
+            except Exception:
+                raise Erro("Essa imagem não abriu.", 404)
+    with open(alvo, "rb") as f:
+        return f.read()
+
+
+def data_da_foto(c, nome):
+    """O iPhone manda a foto com a data de hoje, entao vale a data gravada dentro dela."""
+    if nome.rsplit(".", 1)[-1].lower() not in ("jpg", "jpeg"):
+        return ""
+    try:
+        from PIL import Image
+        with Image.open(c) as im:
+            t = im.getexif().get_ifd(0x8769).get(36867)
+        return str(int(time.mktime(time.strptime(t, "%Y:%m:%d %H:%M:%S"))))
+    except Exception:
+        return ""
+
+
+TEXTOS = set("txt md csv json xml html css js ts py sh yml yaml ini conf cfg log gd properties toml srt lua sql".split())
+
+
+def ler_texto(p):
+    c = caminho(p)
+    if not os.path.isfile(c):
+        raise Erro("Esse arquivo não existe mais.", 404)
+    if c.rsplit(".", 1)[-1].lower() not in TEXTOS or os.path.getsize(c) > 1_000_000:
+        raise Erro("Esse arquivo não abre no editor.")
+    try:
+        with open(c, encoding="utf-8", newline="") as f:
+            return {"texto": f.read(), "versao": str(os.stat(c).st_mtime_ns)}
+    except UnicodeDecodeError:
+        raise Erro("Esse arquivo não é um texto comum.")
+
+
+def gravar_texto(d):
+    texto, c = str(d.get("texto", "")), caminho(d.get("p"))
+    dados = texto.encode()
+    if len(dados) > 1_000_000 or c.rsplit(".", 1)[-1].lower() not in TEXTOS:
+        raise Erro("O editor só salva textos de até 1 MB.")
+    existe = os.path.isfile(c)
+    if d.get("novo") and os.path.lexists(c):
+        raise Erro("Já existe algo com esse nome aqui.", 409)
+    if not d.get("novo") and (not existe or str(os.stat(c).st_mtime_ns) != d.get("versao")):
+        raise Erro("O arquivo mudou em outro lugar. Copia seu texto, fecha e abre de novo.", 409)
+    if not os.path.isdir(os.path.dirname(c)):
+        raise Erro("Essa pasta não existe mais.", 404)
+    tem_espaco(len(dados))
+    tmp = os.path.join(TEMP, secrets.token_hex(12))
+    with open(tmp, "wb") as f:
+        f.write(dados)
+    os.replace(tmp, c)
+    return {"versao": str(os.stat(c).st_mtime_ns)}
 
 
 def lixo():
-    saida = []
-    for i in os.listdir(LIXEIRA):
+    saida, base = [], lixeira_dir()
+    for i in os.listdir(base):
         try:
-            with open(os.path.join(LIXEIRA, i, "info.json"), encoding="utf-8") as f:
+            with open(os.path.join(base, i, "info.json"), encoding="utf-8") as f:
                 saida.append({"id": i, **json.load(f)})
         except (OSError, ValueError):
             continue
@@ -500,25 +752,180 @@ def lixo():
 
 def para_lixeira(p):
     c = item(p)
-    i = secrets.token_hex(8)
-    d = os.path.join(LIXEIRA, i)
+    d = os.path.join(lixeira_dir(), secrets.token_hex(8))
     os.mkdir(d)
     with open(os.path.join(d, "info.json"), "w", encoding="utf-8") as f:
-        json.dump({"nome": os.path.basename(c), "de": os.path.relpath(os.path.dirname(c), ARQUIVOS), "quando": time.time()}, f)
+        json.dump({"nome": os.path.basename(c), "de": relativo(os.path.dirname(c)) or ".", "quando": time.time()}, f)
     os.rename(c, os.path.join(d, "item"))
 
 
 def da_lixeira(i, apagar):
-    if not re.fullmatch(r"[0-9a-f]{16}", str(i)) or not os.path.isdir(os.path.join(LIXEIRA, i)):
+    d = os.path.join(lixeira_dir(), str(i))
+    if not re.fullmatch(r"[0-9a-f]{16}", str(i)) or not os.path.isdir(d):
         raise Erro("Isso não está mais na lixeira.", 404)
-    d = os.path.join(LIXEIRA, i)
     if not apagar:
         with open(os.path.join(d, "info.json"), encoding="utf-8") as f:
             info = json.load(f)
-        destino = caminho(info["de"])
+        destino = caminho("" if info["de"] == "." else info["de"])
         os.makedirs(destino, exist_ok=True)
         os.rename(os.path.join(d, "item"), sem_repetir(destino, info["nome"]))
     shutil.rmtree(d)
+
+
+class Tarefas:
+    """Zip, extrair e baixar por link rodam em segundo plano, uma por conta."""
+    def __init__(self):
+        self.lista = {}
+
+    def iniciar(self, nome, func):
+        uid = usuario()
+        with trava:
+            if self.lista.get(uid, {}).get("fase") == "rodando":
+                raise Erro("Espera a tarefa anterior terminar.", 409)
+            t = self.lista[uid] = {"id": secrets.token_hex(4), "nome": nome, "fase": "rodando", "pct": 0, "erro": ""}
+
+        def rodar():
+            ctx.uid = uid
+            tmp = os.path.join(TEMP, "t-" + secrets.token_hex(10))
+            ocupados.add(tmp)
+            try:
+                func(t, tmp)
+                t.update(fase="pronto", pct=100)
+            except Erro as e:
+                t.update(fase="erro", erro=str(e))
+            except Exception as e:
+                t.update(fase="erro", erro="Não deu certo: " + (getattr(e, "strerror", None) or type(e).__name__))
+            finally:
+                cotas.pop(uid, None)
+                ocupados.discard(tmp)
+                shutil.rmtree(tmp, ignore_errors=True) if os.path.isdir(tmp) else os.path.exists(tmp) and os.remove(tmp)
+        threading.Thread(target=rodar, daemon=True).start()
+
+
+tarefas = Tarefas()
+
+
+def compactar(ps, pasta):
+    cs, destino = [caminho(p) for p in ps], caminho(pasta)
+    if any(c == raiz() or not os.path.exists(c) for c in cs) or not os.path.isdir(destino):
+        raise Erro("Esse arquivo não existe mais.", 404)
+    nome = (os.path.splitext(os.path.basename(cs[0]))[0] if len(cs) == 1 else "Arquivos") + ".zip"
+
+    def func(t, tmp):
+        arqs = []
+        for c in cs:
+            base = os.path.dirname(c)
+            if os.path.isfile(c):
+                arqs.append((c, os.path.basename(c)))
+            for d, _, ns in os.walk(c):
+                arqs += [(os.path.join(d, n), os.path.relpath(os.path.join(d, n), base)) for n in ns if os.path.isfile(os.path.join(d, n)) and not os.path.islink(os.path.join(d, n))]
+        total, feito = sum(os.path.getsize(a) for a, _ in arqs) or 1, 0
+        tem_espaco(total)
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=1, strict_timestamps=False) as z:
+            for a, n in arqs:
+                z.write(a, n)
+                feito += os.path.getsize(a)
+                t["pct"] = min(99, int(100 * feito / total))
+        os.rename(tmp, sem_repetir(destino, nome))
+    tarefas.iniciar("Compactando " + nome, func)
+
+
+def extrair(p):
+    c = item(p)
+    if not c.lower().endswith(".zip"):
+        raise Erro("Só dá pra extrair arquivos .zip.")
+    destino, nome = os.path.dirname(c), os.path.splitext(os.path.basename(c))[0]
+
+    def func(t, tmp):
+        try:
+            z = zipfile.ZipFile(c)
+        except zipfile.BadZipFile:
+            raise Erro("Esse .zip está com defeito.")
+        with z:
+            itens = [i for i in z.infolist() if not i.is_dir()]
+            if len(itens) > 50_000:
+                raise Erro("Esse .zip tem arquivos demais.")
+            total, feito, limite = sum(i.file_size for i in itens) or 1, 0, sobra()
+            tem_espaco(total)
+            os.mkdir(tmp)
+            for i in itens:
+                partes = [x for x in i.filename.replace("\\", "/").split("/") if x not in ("", ".")]
+                if not partes or ".." in partes or (i.external_attr >> 16) & 0o170000 == 0o120000:
+                    continue  # nada de sair da pasta nem de atalhos
+                if i.flag_bits & 1:
+                    raise Erro("Esse .zip tem senha. Extrai no computador.")
+                alvo = os.path.join(tmp, *[nome_ok(x) for x in partes])
+                os.makedirs(os.path.dirname(alvo), exist_ok=True)
+                with z.open(i) as de, open(alvo, "wb") as para:
+                    while b := de.read(262144):
+                        feito += len(b)
+                        if feito > limite:
+                            raise Erro("Não cabe: acabou o espaço.")
+                        para.write(b)
+                        t["pct"] = min(99, int(100 * feito / total))
+        os.rename(tmp, sem_repetir(destino, nome))
+    tarefas.iniciar("Extraindo " + os.path.basename(c), func)
+
+
+def baixar_link(url, pasta):
+    url, destino = str(url or "").strip(), caminho(pasta)
+    try:
+        ok = urlsplit(url).scheme in ("http", "https") and urlsplit(url).hostname
+    except ValueError:
+        ok = False
+    if not ok or not os.path.isdir(destino):
+        raise Erro("Cola um link que comece com http:// ou https://")
+
+    def func(t, tmp):
+        try:
+            pedido = urllib.request.Request(url, headers={"User-Agent": "MV-OS"})
+            with urllib.request.urlopen(pedido, timeout=60) as r, open(tmp, "wb") as f:
+                nome = r.headers.get_filename() or unquote(os.path.basename(urlsplit(r.url).path)) or "arquivo"
+                t["nome"] = "Baixando " + nome[:80]
+                total, feito, limite = int(r.headers.get("Content-Length") or 0), 0, sobra()
+                tem_espaco(total)
+                while b := r.read(262144):
+                    feito += len(b)
+                    if feito > limite:
+                        raise Erro("Não cabe: acabou o espaço.")
+                    f.write(b)
+                    t["pct"] = min(99, int(100 * feito / total)) if total else 0
+                if total and feito != total:
+                    raise Erro("O download parou no meio.")
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ValueError) as e:
+            raise Erro(f"O site respondeu com erro {e.code}." if isinstance(e, urllib.error.HTTPError) else "Não consegui baixar desse link.")
+        os.rename(tmp, sem_repetir(destino, nome_ok(re.sub(r"[/\\\x00-\x1f]", "_", nome)[:150])))
+    tarefas.iniciar("Baixando de " + urlsplit(url).hostname, func)
+
+
+def processos():
+    """Memoria usada, somada por programa."""
+    soma = {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        t = ler(f"/proc/{pid}/status")
+        m = re.search(r"^VmRSS:\s+(\d+)", t, re.M)
+        if m:
+            n = re.search(r"^Name:\s+(.+)", t, re.M)[1]
+            q = soma.setdefault(n, [0, 0])
+            q[0] += int(m[1]) * 1024
+            q[1] += 1
+    return [{"nome": n, "ram": r, "n": q} for n, (r, q) in sorted(soma.items(), key=lambda x: -x[1][0])[:10]]
+
+
+def alertas(e):
+    a = []
+    if e["disco"]["usado"] > .92 * e["disco"]["total"]:
+        a.append("O disco está quase cheio. Libera espaço em Monitor > Espaço.")
+    if (e["temp"] or 0) >= 92:
+        a.append(f"O processador está muito quente ({e['temp']} °C). Confere se a ventoinha não está tampada.")
+    b = copia.info
+    if b.get("config", {}).get("uuid"):
+        st = b["estado"]
+        if st.get("erro"):
+            a.append("O último backup falhou: " + st["erro"])
+        elif b["config"].get("auto") and time.time() - (st.get("ultimo_ok") or 0) > 3 * 86400 and not st.get("rodando"):
+            a.append("Faz mais de 3 dias que não tem backup novo.")
+    return a
 
 
 def discos():
@@ -531,7 +938,22 @@ def discos():
         return []
 
 
+def estado_membro():
+    cfg = ler_config()
+    m, (usado, lim) = cfg["membros"][usuario()], cota()
+    return {"versao": VERSAO, "host": socket.gethostname(), "conta": m["nome"], "visual": visual(), "tarefa": tarefas.lista.get(usuario()),
+            "papel": f"/papel?v={int(os.path.getmtime(papel()))}&b={bilhete('//papel')}" if os.path.exists(papel()) else "",
+            "cota": {"usado": usado, "limite": lim}, "links": cfg.get("apps", []), "apps": [a for a in apps.ver() if a["estado"] == "running"],
+            "servicos": [], "jobs": {}, "avisos": []}
+
+
 def estado():
+    e = estado_dono()
+    e["avisos"] = alertas(e)
+    return e
+
+
+def estado_dono():
     mem = {l.split(":")[0]: int(l.split()[1]) * 1024 for l in ler("/proc/meminfo").splitlines() if ":" in l}
     d = shutil.disk_usage("/")
     return {
@@ -540,10 +962,15 @@ def estado():
         "disco": {"usado": d.total - d.free, "total": d.total},
         "rede": {"baixa": medidor.baixa, "sobe": medidor.sobe}, "ligado": float(ler("/proc/uptime", "0").split()[0]),
         "servicos": [{"id": k, "nome": s["nome"], "ok": porta_aberta(s["porta"]), "reinicia": s["reinicia"]} for k, s in SERVICOS.items()],
-        "nucleos": os.cpu_count(), "links": ler_config().get("apps", []), "apps": apps.ver(), "docker": apps.erro, "jobs": apps.jobs,
+        "nucleos": os.cpu_count(), "conta": "", "tarefa": tarefas.lista.get(""), "links": ler_config().get("apps", []), "apps": apps.ver(), "docker": apps.erro, "jobs": apps.jobs,
         "atualizacao": atualizacao.ver(), "visual": visual(),
-        "papel": f"/papel?v={int(os.path.getmtime(PAPEL))}&b={bilhete('//papel')}" if os.path.exists(PAPEL) else "",
+        "papel": f"/papel?v={int(os.path.getmtime(papel()))}&b={bilhete('//papel')}" if os.path.exists(papel()) else "",
     }
+
+
+# Tudo que um membro pode usar. O que nao esta aqui e so do dono.
+LIVRES = {"/api/" + r for r in ("estado arquivos lixeira enviar papel pasta renomear mover excluir compartilhar buscar fotos texto "
+                                "compactar extrair tarefa visual senha sair").split()}
 
 
 class Painel(BaseHTTPRequestHandler):
@@ -574,11 +1001,18 @@ class Painel(BaseHTTPRequestHandler):
         self.cabecalhos(status, tipo, len(corpo), [("Cache-Control", "no-store")])
         self.wfile.write(corpo)
 
-    def logado(self):
+    def logado(self, rota):
+        """Confere a sessao, assume a conta dela e barra os membros fora do que e deles."""
         with trava:
-            return sessoes.get(chave_sessao(self.headers.get("X-Liquid", "")), 0) > time.time()
+            fim, uid = sessoes.get(chave_sessao(self.headers.get("X-Liquid", "")), (0, ""))
+        if fim < time.time() or (uid and uid not in ler_config().get("membros", {})):
+            raise Erro("login", 401)
+        ctx.uid = uid
+        if uid and rota not in LIVRES:
+            raise Erro("Só o dono do servidor pode fazer isso.", 403)
 
     def tratar(self, func):
+        ctx.uid = ""
         try:
             url = urlsplit(self.path)
             func(url.path, {k: v[0] for k, v in parse_qs(url.query).items()})
@@ -606,18 +1040,40 @@ class Painel(BaseHTTPRequestHandler):
         if rota == "/arquivo":
             return self.arquivo(q)
         if rota == "/papel":
-            if not bilhete_ok("//papel", q.get("b", "")) or not os.path.exists(PAPEL):
+            if not bilhete_ok("//papel", q) or not os.path.exists(papel()):
                 raise Erro("Não encontrado", 404)
-            with open(PAPEL, "rb") as f:
+            with open(papel(), "rb") as f:
                 dados = f.read()
             self.cabecalhos(200, "image/jpeg", len(dados), [("Cache-Control", "private, max-age=86400")])
             return self.wfile.write(dados)
-        if not self.logado():
-            raise Erro("login", 401)
+        if rota == "/mini":
+            rel = q.get("p", "")
+            if not bilhete_ok(rel, q):
+                raise Erro("Esse link venceu.", 403)
+            dados = miniatura(caminho(rel), "g" in q)
+            self.cabecalhos(200, "image/jpeg", len(dados), [("Cache-Control", "private, max-age=86400")])
+            return self.wfile.write(dados)
+        if rota == "/icone.png":
+            with open(os.path.join(BASE, "icone.b64")) as f:
+                return self.enviar(base64.b64decode(f.read()), tipo="image/png")
+        self.logado(rota)
         if rota == "/api/estado":
-            return self.enviar(estado())
+            return self.enviar(estado_membro() if usuario() else estado())
         if rota == "/api/arquivos":
             return self.enviar(listar(q.get("p")))
+        if rota == "/api/buscar":
+            return self.enviar(buscar(q.get("q")))
+        if rota == "/api/fotos":
+            return self.enviar(fotos())
+        if rota == "/api/texto":
+            return self.enviar(ler_texto(q.get("p")))
+        if rota == "/api/monitor":
+            return self.enviar({"passado": list(medidor.passado), "processos": processos()})
+        if rota == "/api/contas":
+            ms = []
+            for i, m in ler_config().get("membros", {}).items():
+                ms.append({"id": i, "nome": m["nome"], "cota": m.get("cota", 0), "usado": tamanho_de(os.path.join(MEMBROS, i), os.path.join(RAIZ, "lixeiras", i))})
+            return self.enviar(ms)
         if rota == "/api/lixeira":
             return self.enviar(lixo())
         if rota == "/api/loja":
@@ -634,7 +1090,7 @@ class Painel(BaseHTTPRequestHandler):
 
     def arquivo(self, q):
         rel = q.get("p", "")
-        if not bilhete_ok(rel, q.get("b", "")):
+        if not bilhete_ok(rel, q):
             raise Erro("Esse link venceu. Volta no painel e abre de novo.", 403)
         c = caminho(rel)
         nome = os.path.basename(c)
@@ -676,7 +1132,7 @@ class Painel(BaseHTTPRequestHandler):
                 resta -= len(b)
 
     def zipar(self, c, nome):
-        self.cabecalhos(200, "application/zip", None, [("Content-Disposition", f"attachment; filename*=UTF-8''{quote((nome if c != ARQUIVOS else 'Meus arquivos') + '.zip', safe='')}")])
+        self.cabecalhos(200, "application/zip", None, [("Content-Disposition", f"attachment; filename*=UTF-8''{quote(nome + '.zip', safe='')}")])
         with zipfile.ZipFile(self.wfile, "w", zipfile.ZIP_STORED, strict_timestamps=False) as z:
             for pasta, _, nomes in os.walk(c):
                 for n in nomes:
@@ -685,8 +1141,7 @@ class Painel(BaseHTTPRequestHandler):
                         z.write(a, os.path.relpath(a, os.path.dirname(c)))
 
     def put(self, rota, q):
-        if not self.logado():
-            raise Erro("login", 401)
+        self.logado(rota)
         if rota == "/api/papel":
             n = self.headers.get("Content-Length", "")
             if not n.isdigit() or int(n) > 12_000_000:
@@ -694,9 +1149,9 @@ class Painel(BaseHTTPRequestHandler):
             dados = self.rfile.read(int(n))
             if not dados.startswith(b"\xff\xd8\xff"):
                 raise Erro("Essa imagem não abriu. Tenta uma foto JPG ou PNG.")
-            with open(PAPEL + ".tmp", "wb") as f:
+            with open(papel() + ".tmp", "wb") as f:
                 f.write(dados)
-            os.replace(PAPEL + ".tmp", PAPEL)
+            os.replace(papel() + ".tmp", papel())
             return self.enviar(self.salvar_visual({"fundo": "papel"}))
         if rota != "/api/enviar":
             raise Erro("Não encontrado", 404)
@@ -707,17 +1162,16 @@ class Painel(BaseHTTPRequestHandler):
             partes = [nome_ok(x) for x in q["sub"].split("/")]
             if len(partes) > 30:
                 raise Erro("Pastas demais uma dentro da outra.")
+            livre_aqui(pasta, partes[0])
             pasta = os.path.join(pasta, *partes)
             os.makedirs(pasta, exist_ok=True)
         tam = self.headers.get("Content-Length", "")
         if not tam.isdigit():
             raise Erro("Faltou o tamanho do arquivo.", 411)
         resta = int(tam)
-        if shutil.disk_usage(ARQUIVOS).free - resta < RESERVA:
-            self.close_connection = True
-            raise Erro("Não cabe: o disco precisa ficar com pelo menos 3 GB livres.", 507)
+        tem_espaco(resta)
         tmp = os.path.join(TEMP, secrets.token_hex(12))
-        enviando.add(tmp)
+        ocupados.add(tmp)
         try:
             with open(tmp, "xb") as f:
                 while resta:
@@ -728,16 +1182,22 @@ class Painel(BaseHTTPRequestHandler):
                     resta -= len(b)
             with trava:
                 final = sem_repetir(pasta, nome)
+                quando = data_da_foto(tmp, nome) or q.get("data", "")  # data original, pra galeria ficar em ordem
+                if quando.isdigit() and 0 < int(quando) < time.time() + 86400:
+                    os.utime(tmp, (int(quando), int(quando)))
                 os.rename(tmp, final)
+            cotas.pop(usuario(), None)
         finally:
-            enviando.discard(tmp)
+            ocupados.discard(tmp)
             if os.path.exists(tmp):
                 os.remove(tmp)
         self.enviar({"nome": os.path.basename(final)})
 
     def post(self, rota, q):
+        if rota != "/api/entrar":
+            self.logado(rota)
         n = self.headers.get("Content-Length", "0")
-        if not n.isdigit() or int(n) > 200_000:
+        if not n.isdigit() or int(n) > (3_000_000 if rota == "/api/texto" else 200_000):
             raise Erro("Pedido grande demais.", 413)
         try:
             d = json.loads(self.rfile.read(int(n)) or b"{}")
@@ -747,10 +1207,11 @@ class Painel(BaseHTTPRequestHandler):
             raise Erro("Pedido inválido.")
         if rota == "/api/entrar":
             return self.entrar(d)
-        if not self.logado():
-            raise Erro("login", 401)
         acao = {"/api/sair": self.sair, "/api/senha": self.senha, "/api/atualizar": self.atualizar, "/api/visual": self.salvar_visual, "/api/backup": self.backup,
-                "/api/rede": self.rede, "/api/energia": self.energia, "/api/compartilhar": self.compartilhar, "/api/servico": self.servico, "/api/links/criar": self.criar_link,
+                "/api/rede": self.rede, "/api/energia": self.energia, "/api/compartilhar": self.compartilhar,
+                "/api/contas": self.contas, "/api/texto": gravar_texto, "/api/extrair": lambda d: extrair(d.get("p")),
+                "/api/compactar": lambda d: compactar(self.lista_de(d), d.get("pasta")), "/api/baixar-link": lambda d: baixar_link(d.get("url"), d.get("p")),
+                "/api/tarefa": self.dispensar, "/api/servico": self.servico, "/api/links/criar": self.criar_link,
                 "/api/links/remover": self.remover_link, "/api/pasta": self.pasta, "/api/renomear": self.renomear, "/api/mover": self.mover,
                 "/api/excluir": self.excluir, "/api/lixeira": self.lixeira, "/api/app": self.app, "/api/instalar": self.instalar,
                 "/api/medir": lambda d: tamanhos.ver(True), "/api/limpar": lambda d: {"texto": ajudante("limpar").strip()}}.get(rota)
@@ -758,7 +1219,58 @@ class Painel(BaseHTTPRequestHandler):
             raise Erro("Não encontrado", 404)
         self.enviar(acao(d) or {"ok": True})
 
-    def conferir(self, senha):
+    def dispensar(self, d):
+        with trava:
+            if tarefas.lista.get(usuario(), {}).get("fase") != "rodando":
+                tarefas.lista.pop(usuario(), None)
+
+    def contas(self, d):
+        acao, i = d.get("acao"), str(d.get("id", ""))
+        senha, cota_gb = str(d.get("senha", "")), d.get("cota", 0)
+        if not isinstance(cota_gb, int) or not 0 <= cota_gb <= 100_000:
+            raise Erro("O espaço precisa ser um número de GB.")
+        if (acao == "criar" or senha) and len(senha) < 8:
+            raise Erro("A senha precisa de pelo menos 8 caracteres.")
+        with trava:
+            cfg = ler_config()
+            ms = cfg.setdefault("membros", {})
+            if acao == "criar":
+                nome = re.sub(r"\s+", " ", str(d.get("nome", ""))).strip()[:24]
+                if not re.fullmatch(r"[\w .-]{2,24}", nome) or nome.lower() == "dono" or any(simples(m["nome"]) == simples(nome) for m in ms.values()):
+                    raise Erro("Esse nome não pode ser usado ou já existe.")
+                if len(ms) >= 20:
+                    raise Erro("O limite é de 20 contas.")
+                i = secrets.token_hex(6)
+                ms[i] = {"nome": nome}
+                for p in PASTAS:
+                    os.makedirs(os.path.join(MEMBROS, i, p), exist_ok=True)
+            elif i not in ms:
+                raise Erro("Essa conta não existe mais.", 404)
+            if acao == "apagar":
+                del ms[i]
+            elif acao in ("criar", "editar"):
+                ms[i]["cota"] = cota_gb
+                if senha:
+                    ms[i]["sal"] = secrets.token_hex(16)
+                    ms[i]["hash"] = gerar_hash(senha, ms[i]["sal"])
+            else:
+                raise Erro("Ação desconhecida.")
+            salvar_config(cfg)
+            if acao == "apagar" or senha:
+                for k in [k for k, v in sessoes.items() if v[1] == i]:
+                    del sessoes[k]
+                guardar_sessoes()
+        if acao == "apagar":  # os arquivos vao pra lixeira do dono, nada some na hora
+            c = os.path.join(MEMBROS, i)
+            if os.path.isdir(c):
+                x = os.path.join(LIXEIRA, secrets.token_hex(8))
+                os.mkdir(x)
+                with open(os.path.join(x, "info.json"), "w", encoding="utf-8") as f:
+                    json.dump({"nome": "Conta de " + str(d.get("nome") or i)[:24].replace("/", "_"), "de": ".", "quando": time.time()}, f)
+                os.rename(c, os.path.join(x, "item"))
+            shutil.rmtree(os.path.join(RAIZ, "lixeiras", i), ignore_errors=True)
+
+    def conferir(self, senha, uid=""):
         ip, agora = self.client_address[0], time.time()
         with trava:
             recentes = [t for t in falhas.get(ip, []) if agora - t < 300]
@@ -766,18 +1278,24 @@ class Painel(BaseHTTPRequestHandler):
                 raise Erro("Muitas tentativas. Espera 5 minutos.", 429)
             falhas[ip] = recentes + [agora]  # conta antes de testar
         cfg = ler_config()
-        if not cfg.get("hash") or not hmac.compare_digest(gerar_hash(str(senha or ""), cfg["sal"]), cfg["hash"]):
-            raise Erro("Senha errada. Tenta de novo.", 403)
+        dono = cfg.get("membros", {}).get(uid) if uid else cfg
+        # conta inexistente gasta o mesmo tempo, pra ninguem descobrir os nomes
+        certo = hmac.compare_digest(gerar_hash(str(senha or ""), (dono or {}).get("sal", "00" * 16)), (dono or {}).get("hash", "x"))
+        if not certo:
+            raise Erro("Usuário ou senha errados. Tenta de novo." if uid or cfg.get("membros") else "Senha errada. Tenta de novo.", 403)
         with trava:
             falhas.pop(ip, None)
 
     def entrar(self, d):
-        self.conferir(d.get("senha"))
+        nome, uid = simples(str(d.get("usuario", "")).strip()), ""
+        if nome and nome != "dono":
+            uid = next((i for i, m in ler_config().get("membros", {}).items() if simples(m["nome"]) == nome), "-")
+        self.conferir(d.get("senha"), uid)
         t, agora = secrets.token_urlsafe(32), time.time()
         with trava:
-            for velha in [k for k, v in sessoes.items() if v < agora]:
+            for velha in [k for k, v in sessoes.items() if v[0] < agora]:
                 del sessoes[velha]
-            sessoes[chave_sessao(t)] = agora + DURACAO
+            sessoes[chave_sessao(t)] = [agora + DURACAO, uid]
             guardar_sessoes()
         self.enviar({"sessao": t})
 
@@ -790,27 +1308,29 @@ class Painel(BaseHTTPRequestHandler):
         nova = str(d.get("nova", ""))
         if len(nova) < 8:
             raise Erro("A senha nova precisa de pelo menos 8 caracteres.")
-        self.conferir(d.get("atual"))
+        self.conferir(d.get("atual"), usuario())
         with trava:
             cfg = ler_config()
-            cfg["sal"] = secrets.token_hex(16)
-            cfg["hash"] = gerar_hash(nova, cfg["sal"])
+            g = gaveta(cfg)
+            g["sal"] = secrets.token_hex(16)
+            g["hash"] = gerar_hash(nova, g["sal"])
             salvar_config(cfg)
             minha = chave_sessao(self.headers.get("X-Liquid", ""))
             global CHAVE
-            CHAVE = secrets.token_bytes(32)  # trocar a senha tambem cancela os links compartilhados
-            cfg["chave"] = CHAVE.hex()
-            salvar_config(cfg)
-            for k in [k for k in sessoes if k != minha]:
+            if not usuario():
+                CHAVE = secrets.token_bytes(32)  # trocar a senha do dono tambem cancela os links compartilhados
+                cfg["chave"] = CHAVE.hex()
+                salvar_config(cfg)
+            for k in [k for k, v in sessoes.items() if k != minha and v[1] == usuario()]:
                 del sessoes[k]
             guardar_sessoes()
 
     def salvar_visual(self, d):
         with trava:
             cfg = ler_config()
-            cfg["visual"] = dict(VISUAL) if d.get("padrao") else validar_visual(d)
+            novo = gaveta(cfg)["visual"] = dict(VISUAL) if d.get("padrao") else validar_visual(d)
             salvar_config(cfg)
-        return {"visual": cfg["visual"]}
+        return {"visual": novo}
 
     def backup(self, d):
         if d.get("acao") == "iniciar":
@@ -835,11 +1355,11 @@ class Painel(BaseHTTPRequestHandler):
     def compartilhar(self, d):
         c = caminho(d.get("p"))
         dias = d.get("dias")
-        if c == ARQUIVOS or not os.path.exists(c):
+        if c == raiz() or not os.path.exists(c):
             raise Erro("Esse arquivo não existe mais.", 404)
         if dias not in (1, 7, 30):
             raise Erro("Escolhe por quanto tempo o link vale.")
-        rel = os.path.relpath(c, ARQUIVOS)
+        rel = relativo(c)
         return {"link": f"/arquivo?p={quote(rel)}&b={bilhete(rel, dias * 86400)}"}
 
     def atualizar(self, d):
@@ -889,14 +1409,15 @@ class Painel(BaseHTTPRequestHandler):
             salvar_config(cfg)
 
     def pasta(self, d):
-        alvo = os.path.join(caminho(d.get("p")), nome_ok(d.get("nome")))
+        onde = caminho(d.get("p"))
+        alvo = os.path.join(onde, livre_aqui(onde, nome_ok(d.get("nome"))))
         if os.path.lexists(alvo):
             raise Erro("Já existe algo com esse nome aqui.", 409)
         os.mkdir(alvo)
 
     def renomear(self, d):
         c = item(d.get("p"))
-        alvo = os.path.join(os.path.dirname(c), nome_ok(d.get("nome")))
+        alvo = os.path.join(os.path.dirname(c), livre_aqui(os.path.dirname(c), nome_ok(d.get("nome"))))
         if alvo != c:
             if os.path.lexists(alvo):
                 raise Erro("Já existe algo com esse nome aqui.", 409)
@@ -926,9 +1447,10 @@ class Painel(BaseHTTPRequestHandler):
 
     def lixeira(self, d):
         if d.get("acao") == "esvaziar":
-            for i in os.listdir(LIXEIRA):
-                shutil.rmtree(os.path.join(LIXEIRA, i), ignore_errors=True)
-            tamanhos.ver(True)
+            for i in os.listdir(lixeira_dir()):
+                shutil.rmtree(os.path.join(lixeira_dir(), i), ignore_errors=True)
+            if not usuario():
+                tamanhos.ver(True)
         elif d.get("acao") in ("restaurar", "apagar"):
             da_lixeira(d.get("id"), d["acao"] == "apagar")
         else:
@@ -973,13 +1495,21 @@ if __name__ == "__main__":
     if "--senha" in sys.argv:
         definir_senha()
         sys.exit()
-    for p in (ARQUIVOS, LIXEIRA, TEMP, *(os.path.join(ARQUIVOS, x) for x in PASTAS)):
+    for p in (ARQUIVOS, LIXEIRA, TEMP, MEMBROS, MINIS, COMPARTILHADO, *(os.path.join(ARQUIVOS, x) for x in PASTAS)):
         os.makedirs(p, exist_ok=True)
     for x in os.listdir(TEMP):  # sobras de envios interrompidos
-        os.remove(os.path.join(TEMP, x))
+        x = os.path.join(TEMP, x)
+        shutil.rmtree(x, ignore_errors=True) if os.path.isdir(x) else os.remove(x)
+    for x in os.scandir(MINIS):  # miniaturas com mais de 90 dias sao refeitas se precisar
+        if x.stat().st_mtime < time.time() - 90 * 86400:
+            os.remove(x.path)
     try:
-        with open(SESSOES) as f:
-            sessoes.update({k: v for k, v in json.load(f).items() if v > time.time()})
+        antigo = os.path.join(DADOS, "sessoes.json")  # formato da 1.0
+        with open(SESSOES if os.path.exists(SESSOES) else antigo) as f:
+            for k, v in json.load(f).items():
+                v = v if isinstance(v, list) else [v, ""]
+                if v[0] > time.time():
+                    sessoes[k] = v
     except (OSError, ValueError):
         pass
     threading.Thread(target=medidor.rodar, daemon=True).start()
@@ -989,7 +1519,7 @@ if __name__ == "__main__":
         salvar_config(cfg)
     CHAVE = bytes.fromhex(cfg["chave"])
     threading.Thread(target=atualizacao.rodar, daemon=True).start()
-    threading.Thread(target=Backup().rodar, daemon=True).start()
+    threading.Thread(target=copia.rodar, daemon=True).start()
     ThreadingHTTPServer.daemon_threads = True
     ThreadingHTTPServer(("0.0.0.0", PORTA), Painel).serve_forever()
 FIM_MVOS_ARQUIVO
@@ -1242,7 +1772,7 @@ MV = "/var/lib/mvos"
 PONTO = "/run/mvos-backup"
 UUID = re.compile(r"[A-Za-z0-9-]{4,40}")
 FONTES = {
-    "arquivos": [ARQUIVOS],
+    "arquivos": [ARQUIVOS, "/srv/liquidos/membros"],
     "minecraft": ["/var/opt/minecraft/crafty/crafty-4/servers", "/var/opt/minecraft/crafty/crafty-4/backups", "/var/opt/minecraft/crafty/crafty-4/app/config"],
     "nextcloud": ["/var/snap/nextcloud/common/nextcloud/data"],
 }
@@ -1334,6 +1864,8 @@ def backup_rodar():
             for origem in FONTES[nome]:
                 if os.path.isdir(origem):
                     sub = nome if len(FONTES[nome]) == 1 else f"{nome}/{os.path.basename(origem)}"
+                    if nome == "arquivos":
+                        sub = "arquivos" if origem == ARQUIVOS else "contas da familia"
                     if nome == "nextcloud":
                         sub = "nextcloud/data"
                     avisos.append(copiar(origem, f"{raiz}/{sub}", f"{antigos}/{sub}"))
@@ -1536,13 +2068,20 @@ cat > "$PASTA/index.html" <<'FIM_MVOS_ARQUIVO'
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>MV OS</title>
+<link rel="icon" href="icone.png">
+<link rel="apple-touch-icon" href="icone.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="MV OS">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="estilo.css">
 </head>
 <body>
 <main id="login" hidden>
   <form class="vidro" id="fLogin">
     <h1 id="tituloLogin">MV OS</h1>
-    <label>Senha do painel<input type="password" id="senha" autocomplete="current-password" required></label>
+    <label>Usuário<input id="usuario" autocomplete="username" autocapitalize="none" placeholder="Vazio se você for o dono"></label>
+    <label>Senha<input type="password" id="senha" autocomplete="current-password" required></label>
     <p class="erro" id="erroLogin" role="alert"></p>
     <button class="botao forte">Entrar</button>
   </form>
@@ -1702,8 +2241,8 @@ pre{background:rgb(var(--f)/0.4);border-radius:12px;padding:14px;max-height:56dv
 @media(max-width:780px){
  #painel{display:block;padding:14px 16px 0}
  #menu{position:fixed;inset:auto 10px 10px;top:auto;height:auto;z-index:7;padding:6px;border-radius:20px;background:var(--solido);-webkit-backdrop-filter:none;backdrop-filter:none}
- .marca,#maquina{display:none}#secoes{grid-template-columns:repeat(5,1fr);gap:2px}
- #secoes a{flex-direction:column;gap:3px;padding:8px 2px;font-size:.74rem;text-align:center}
+ .marca,#maquina{display:none}#secoes{grid-template-columns:repeat(auto-fit,minmax(48px,1fr));gap:2px}
+ #secoes a{flex-direction:column;gap:3px;padding:8px 2px;font-size:.7rem;text-align:center}
  #secoes a{position:relative}#secoes a.novo::after{position:absolute;top:7px;right:22%}
  #conteudo{padding-bottom:110px}#envios,#aviso{bottom:94px}#envios{right:16px}
  .arq{grid-template-columns:38px 28px minmax(0,1fr) 76px}.arq .d{display:none}
@@ -1736,6 +2275,19 @@ select{font:inherit;color:inherit;background:var(--solido);border:1px solid rgb(
 [data-modo=claro] .vidro{background:linear-gradient(150deg,rgb(255 255 255/calc(.5 + var(--vidro)*.3)),rgb(255 255 255/calc(.34 + var(--vidro)*.24)));border-color:rgb(255 255 255/.8);box-shadow:inset 0 1px 0 #fff,0 14px 30px -20px rgb(12 28 33/.5)}
 [data-modo=claro] #secoes a.novo svg{color:inherit;filter:none}[data-modo=claro] #secoes a.novo::after{background:#b4531a}
 [data-modo=claro] .barra{background:rgb(var(--t)/.14)}[data-modo=claro] input:not([type=range]),[data-modo=claro] textarea{background:rgb(255 255 255/.6)}
+
+.busca{max-width:260px}
+.alerta{padding:14px 18px;margin-bottom:12px;background:color-mix(in srgb,#c9573f 38%,var(--solido));border:1px solid rgb(var(--t)/.3);border-radius:16px}
+#tarefa{margin-bottom:16px;padding:14px 18px}
+.fotos{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:6px}
+.fotos button{position:relative;aspect-ratio:1;border:0;padding:0;background:rgb(var(--t)/.1);border-radius:10px;overflow:hidden;display:grid;place-items:center}
+.fotos img{width:100%;height:100%;object-fit:cover;display:block}.fotos svg{width:34px;height:34px}.fotos span{position:absolute;inset:auto 0 0;padding:14px 8px 6px;font-size:.78rem;color:#fff;background:linear-gradient(transparent,#000a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.editor{min-height:52dvh;font:14px/1.55 ui-monospace,"Cascadia Code",Consolas,monospace;resize:vertical;tab-size:4}
+.graficos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:14px}
+[data-modo=claro] .grafico polyline{stroke:currentColor}
+.grafico svg{width:100%;height:130px;overflow:visible;margin-top:10px}
+.grafico .linha b{font-weight:500}
+@media(max-width:780px){.fotos{grid-template-columns:repeat(3,1fr);gap:3px}.fotos button{border-radius:4px}.busca{max-width:none;flex:1 1 100%;order:9}#envios{bottom:90px}}
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/app.js" <<'FIM_MVOS_ARQUIVO'
 "use strict";
@@ -1790,8 +2342,8 @@ const tentar=async(f,ok)=>{try{const r=await f();if(ok)avisar(ok);return r??true
 const caixa=$("caixa");
 function abrir(larga,...f){caixa.className=larga?"larga":"";caixa.replaceChildren(...f);if(!caixa.open)caixa.showModal()}
 const fechar=()=>caixa.close();
-caixa.onclose=()=>caixa.replaceChildren();
-caixa.onclick=e=>{if(e.target===caixa)fechar()};
+caixa.onclose=()=>{caixa.replaceChildren();caixa.oncancel=caixa.onkeydown=null};
+caixa.onclick=e=>{if(e.target===caixa&&!caixa.querySelector(".editor"))fechar()};
 const cancelar=(t="Cancelar")=>el("button.botao",{type:"button",onclick:fechar},t);
 function formulario(titulo,campos,botao,enviar,perigo){
  const erro=el("p.erro",{role:"alert"}),b=el("button.botao."+(perigo?"perigo":"forte"),{},botao);
@@ -1800,21 +2352,22 @@ function formulario(titulo,campos,botao,enviar,perigo){
 const campo=(rot,p={})=>{const i=el(p.linhas?"textarea":"input",p.linhas?{rows:p.linhas,...p}:p);const l=el("label",{},rot,i);l.campo=i;return l};
 
 /* navegacao */
-const SECOES=[["inicio","Início","inicio"],["arquivos","Arquivos","pasta"],["apps","Apps","loja"],["discos","Espaço","disco"],["ajustes","Ajustes","ajustes"]];
-$("secoes").append(...SECOES.map(([k,n,i])=>el("a",{href:"#"+k,"data-k":k},ic(i),n)));
-const rota=()=>{const[k,...r]=location.hash.slice(1).split("/");return[SECOES.some(s=>s[0]===k)?k:"inicio",r.map(x=>{try{return decodeURIComponent(x)}catch{return x}}).join("/")]};
+const SECOES=[["inicio","Início","inicio"],["arquivos","Arquivos","pasta"],["fotos","Fotos","Fotos"],["apps","Apps","loja"],["monitor","Monitor","pulso"],["ajustes","Ajustes","ajustes"]];
+const SO_DONO=["apps","monitor"],membro=()=>!!E?.conta;
+function montarMenu(){$("secoes").replaceChildren(...SECOES.filter(s=>!membro()||!SO_DONO.includes(s[0])).map(([k,n,i])=>el("a",{href:"#"+k,"data-k":k},ic(i),n)))}
+const rota=()=>{const[k,...r]=location.hash.slice(1).split("/");return[SECOES.some(s=>s[0]===k)&&!(membro()&&SO_DONO.includes(k))?k:"inicio",r.map(x=>{try{return decodeURIComponent(x)}catch{return x}}).join("/")]};
 const irPara=p=>location.hash="arquivos"+(p?"/"+p.split("/").map(encodeURIComponent).join("/"):"");
 async function mostrar(){
  if($("painel").hidden)return;const[k,r]=rota();vista=k;editando=false;chaves={};
  document.querySelectorAll("#secoes a").forEach(a=>a.dataset.k===k?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"));
  titulo();
- await tentar(()=>({inicio:verInicio,arquivos:()=>verArquivos(r),apps:verApps,discos:verDiscos,ajustes:verAjustes})[k]())}
+ await tentar(()=>({inicio:verInicio,arquivos:()=>verArquivos(r),apps:verApps,fotos:verFotos,monitor:verMonitor,ajustes:verAjustes})[k]())}
 window.onhashchange=mostrar;
 try{const v=JSON.parse(mem.ler("visual"));if(v)aplicar(v)}catch{}
 const pagina=(...f)=>$("conteudo").replaceChildren(...f.flat().filter(Boolean));
 let chaves={};
 // So redesenha quando muda, pra nao perder o foco do teclado
-function redesenhar(id,dados,f){const c=JSON.stringify(dados);if(!$(id)||chaves[id]===c)return;chaves[id]=c;$(id).replaceChildren(...[f()].flat())}
+function redesenhar(id,dados,f){const c=JSON.stringify(dados);if(!$(id)||chaves[id]===c)return;chaves[id]=c;$(id).replaceChildren(...[f()].flat().filter(Boolean))}
 
 /* inicio */
 const endereco=p=>`http://${location.hostname}:${p}`;
@@ -1829,18 +2382,20 @@ function verInicio(){
   sistema:()=>el("section",{"aria-label":"Sistema"},el("div.vidro.bloco",{},m("Cpu","Processador"),m("Ram","Memória"),m("Disco","Disco"),el("div.miudos",{},q("baixa","Baixando"),q("sobe","Enviando"),q("ligado","Ligado há"),q("temp","Temperatura")))),
   apps:()=>el("section",{},el("div.topo",{},el("h2",{style:{margin:"0 auto 0 0"}},"Seus apps"),el("button.botao",{id:"editar",onclick:()=>{editando=!editando;pintar()}},"Organizar")),el("div.apps",{id:"apps"})),
   servicos:()=>el("section",{},el("h2",{},"Serviços"),el("div.vidro.lista",{id:"servicos"}))};
- const esq=V.blocos.filter(b=>b==="relogio"||b==="sistema"),dir=V.blocos.filter(b=>b==="apps"||b==="servicos");
+ const blocos=membro()?V.blocos.filter(b=>b==="relogio"||b==="apps"):V.blocos;
+ const esq=blocos.filter(b=>b==="relogio"||b==="sistema"),dir=blocos.filter(b=>b==="apps"||b==="servicos");
  chaveInicio=JSON.stringify([V.blocos,V.relogio,V.saudacao]);chaves={};
- pagina(el("div.inicio"+(esq.length&&dir.length?"":".uma"),{},[esq,dir].filter(l=>l.length).map(l=>el("div.coluna",{},l.map(b=>B[b]())))),!V.blocos.length&&el("div.vidro.vazio",{},"Você escondeu todos os blocos. Liga de novo em Ajustes, na aba Aparência."));
+ pagina(el("div",{id:"alertas"}),el("div.inicio"+(esq.length&&dir.length?"":".uma"),{},[esq,dir].filter(l=>l.length).map(l=>el("div.coluna",{},l.map(b=>B[b]())))),membro()&&E.cota.limite>0&&el("div.vidro.bloco",{style:{maxWidth:"460px",marginTop:"28px"}},el("div.linha",{},el("span",{},"Seu espaço"),el("span",{},`${tam(E.cota.usado)} de ${tam(E.cota.limite)}`)),el("div.barra",{},el("i",{style:{width:Math.min(100,100*E.cota.usado/E.cota.limite)+"%"}}))),!blocos.length&&el("div.vidro.vazio",{},"Você escondeu todos os blocos. Liga de novo em Ajustes, na aba Aparência."));
  pintar()}
 function listaApps(){
- const l=[...FIXOS.map(a=>({...a,ir:a.url})),...E.apps.map(a=>({...a,ir:a.estado==="running"?endereco(a.porta):"#apps",off:a.estado!=="running"})),...E.links.map(a=>({...a,ir:a.url,link:true}))].map(a=>({...a,k:chaveApp(a)}));
+ const l=[...FIXOS.filter(a=>!membro()||a.nome==="Nextcloud").map(a=>({...a,ir:a.url})),...E.apps.map(a=>({...a,ir:a.estado==="running"?endereco(a.porta):"#apps",off:a.estado!=="running"})),...E.links.map(a=>({...a,ir:a.url,link:true}))].map(a=>({...a,k:chaveApp(a)}));
  const o=k=>{const i=V.ordem.indexOf(k);return i<0?999:i};return l.sort((x,y)=>o(x.k)-o(y.k))}
 async function salvarVisual(d,refazer=true){const r=await tentar(()=>api("visual",d));if(r){E.visual=r.visual;aplicar(r.visual);if(refazer)pintar()}return r}
 async function andar(k,passo){const ks=listaApps().map(a=>a.k),vis=ks.filter(x=>!V.ocultos.includes(x)||editando),i=vis.indexOf(k),j=i+passo;if(j<0||j>=vis.length)return;
  [vis[i],vis[j]]=[vis[j],vis[i]];await salvarVisual({ordem:vis});document.querySelector(`[data-app="${k}"] .setas button:nth-child(${passo<0?1:3})`)?.focus()}
 function pintarInicio(){
  if(chaveInicio!==JSON.stringify([V.blocos,V.relogio,V.saudacao]))return verInicio();
+ redesenhar("alertas",E.avisos,()=>E.avisos.map(a=>el("div.alerta",{role:"status"},a)));
  const e=E,barra=(id,p,t)=>{$("t"+id).textContent=t;$("b"+id).style.width=Math.min(100,p)+"%";$("b"+id).parentNode.classList.toggle("alta",p>90)};
  if($("hora")){const n=new Date(),d=n.toLocaleDateString("pt-BR",{weekday:"long",day:"numeric",month:"long"});
   $("hora").textContent=n.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});$("data").textContent=d[0].toUpperCase()+d.slice(1)}
@@ -1851,9 +2406,9 @@ function pintarInicio(){
  redesenhar("apps",[e.links,e.apps.map(a=>[a.id,a.estado,a.porta]),editando,V.ordem,V.ocultos],()=>[
   ...listaApps().filter(a=>editando||!V.ocultos.includes(a.k)).map(a=>{const c=atalho(a,a.ir,a.off||V.ocultos.includes(a.k));c.dataset.app=a.k;if(!editando)return c;
    const oc=V.ocultos.includes(a.k);c.append(el("div.setas",{},el("button",{"aria-label":"Mover "+a.nome+" pra trás",onclick:()=>andar(a.k,-1)},"←"),
-    el("button",{onclick:async()=>{if(a.link){if(await tentar(()=>api("links/remover",{id:a.id})))atualizar()}else salvarVisual({ocultos:oc?V.ocultos.filter(x=>x!==a.k):[...V.ocultos,a.k]})},"aria-label":(a.link?"Remover ":oc?"Mostrar ":"Esconder ")+a.nome},a.link?"Tirar":oc?"Mostrar":"Ocultar"),
+    el("button",{onclick:async()=>{if(a.link&&!membro()){if(await tentar(()=>api("links/remover",{id:a.id})))atualizar()}else salvarVisual({ocultos:oc?V.ocultos.filter(x=>x!==a.k):[...V.ocultos,a.k]})},"aria-label":(a.link&&!membro()?"Remover ":oc?"Mostrar ":"Esconder ")+a.nome},a.link&&!membro()?"Tirar":oc?"Mostrar":"Ocultar"),
     el("button",{"aria-label":"Mover "+a.nome+" pra frente",onclick:()=>andar(a.k,1)},"→")));return c}),
-  el("div.app",{},el("button",{onclick:novoLink},el("div.icone",{},ic("mais")),"Atalho"))]);
+  !membro()&&el("div.app",{},el("button",{onclick:novoLink},el("div.icone",{},ic("mais")),"Atalho"))]);
  redesenhar("servicos",[e.servicos,[...ocupado]],()=>e.servicos.map(s=>{const o=ocupado.has(s.id);return el("div.item",{},el("i.ponto"+(s.ok&&!o?".ok":"")),el("div.nome",{},s.nome,el("small",{},o?"Reiniciando…":s.ok?"Funcionando":"Parado")),s.reinicia&&el("button.botao",{disabled:o,"aria-label":"Reiniciar "+s.nome,onclick:()=>reiniciar(s)},"Reiniciar"))}))}
 function atalho(a,url,off){const fora=!url.startsWith("#");return el("div.app"+(off?".off":""),{},el("a",{href:url,...(fora?{target:"_blank",rel:"noopener noreferrer"}:{})},icone(a),a.nome))}
 function novoLink(){const sb=campo("Letra ou emoji (opcional)",{maxLength:4}),cr=campo("Cor",{type:"color",value:"#3d5566"}),n=campo("Nome",{maxLength:24,required:true}),u=campo("Endereço",{type:"url",placeholder:"http://192.168.0.10:8080",required:true});
@@ -1865,31 +2420,39 @@ function reiniciar(s){formulario(`Reiniciar o ${s.nome}?`,[el("p",{},s.id==="cra
 let P="",itens=[],livre=0,sel=new Set();
 async function verArquivos(p){
  if(p===".lixeira")return verLixeira();
+ if(p.startsWith(".busca/"))return verBusca(p.slice(7));
  const r=await api("arquivos?p="+encodeURIComponent(p));P=r.p;itens=r.itens;livre=r.livre;sel.clear();desenharArquivos()}
+async function verBusca(q){
+ const r=await api("buscar?q="+encodeURIComponent(q));P=".busca/"+q;itens=r.map(i=>({...i,fixa:true}));sel.clear();
+ pagina(el("div.topo",{},el("h1",{},"Busca"),el("button.botao",{onclick:()=>irPara("")},"Voltar"),caixaBusca(q)),el("p.sub",{style:{marginBottom:"14px"}},r.length>=200?"Mostrando os primeiros 200":plural(r.length,"resultado","resultados")),
+  r.length?el("div.vidro.tabela",{},r.map(i=>el("div.arq",{},el("span"),ic(i.tipo),el("button.abre",{title:i.p,onclick:()=>i.pasta?irPara(i.p):ver(i)},i.nome,el("small",{},i.p.split("/").slice(0,-1).join(" / ")||"Meus arquivos")),el("span.n",{},i.pasta?"":tam(i.t)),el("span.n.d",{},data(i.data))))):el("div.vidro.vazio",{},"Nada com esse nome."))}
+function caixaBusca(v=""){const i=el("input.busca",{type:"search",placeholder:"Buscar em tudo",value:v,"aria-label":"Buscar arquivos"});i.onkeydown=e=>{if(e.key==="Enter"&&i.value.trim())irPara(".busca/"+i.value.trim().replaceAll("/"," "))};return i}
 function migalhas(){const ps=P?P.split("/"):[];const f=[el("button",{onclick:()=>irPara(""),...(ps.length?{}:{"aria-current":"page"})},"Meus arquivos")];
  ps.forEach((n,i)=>f.push("/",el("button",{onclick:()=>irPara(ps.slice(0,i+1).join("/")),...(i===ps.length-1?{"aria-current":"page"}:{})},n)));return el("div.migalhas",{},f)}
 function desenharArquivos(){
  const editaveis=itens.filter(i=>!i.fixa);
- pagina(el("div.topo",{},migalhas(),el("button.botao.leve",{onclick:()=>irPara(".lixeira")},ic("lixo"),"Lixeira"),el("button.botao",{onclick:novaPasta},ic("mais"),"Nova pasta"),el("button.botao",{onclick:()=>$("escolherPasta").click()},ic("pasta"),"Enviar pasta"),el("button.botao.forte",{onclick:()=>$("escolher").click()},ic("enviar"),"Enviar")),
+ pagina(el("div",{id:"tarefa",className:"vidro",hidden:true}),el("div.topo",{},migalhas(),caixaBusca(),el("button.botao.leve",{onclick:()=>irPara(".lixeira")},ic("lixo"),"Lixeira"),el("button.botao",{onclick:criar},ic("mais"),"Criar"),el("button.botao",{onclick:()=>$("escolherPasta").click()},ic("pasta"),"Enviar pasta"),el("button.botao.forte",{onclick:()=>$("escolher").click()},ic("enviar"),"Enviar")),
   el("div",{id:"barraSel"}),
   itens.length?el("div.vidro.tabela",{},
    el("div.arq.cab",{},editaveis.length?el("label",{},el("input",{type:"checkbox",id:"todos","aria-label":"Selecionar tudo",onchange:e=>{sel=new Set(e.target.checked?editaveis.map(i=>i.p):[]);marcar()}})):el("span"),el("span"),el("span",{},"Nome"),el("span.n",{},"Tamanho"),el("span.n.d",{},"Alterado")),
    itens.map(i=>el("div.arq",{"data-p":i.p},i.fixa?el("span"):el("label",{},el("input",{type:"checkbox","aria-label":"Selecionar "+i.nome,onchange:e=>{e.target.checked?sel.add(i.p):sel.delete(i.p);marcar()}})),ic(i.tipo),el("button.abre",{title:i.nome,onclick:()=>i.pasta?irPara(i.p):ver(i)},i.nome),el("span.n",{},i.pasta?"":tam(i.t)),el("span.n.d",{},data(i.data)))))
   :el("div.vidro.vazio",{},el("p",{},"Essa pasta está vazia. Arrasta os arquivos pra cá ou toca em Enviar.")),
   el("p.sub",{style:{marginTop:"14px"}},`${tam(livre)} livres pra enviar`));
- marcar()}
+ marcar();chaves={};pintarTarefa()}
 function marcar(){
  document.querySelectorAll(".arq[data-p]").forEach(l=>{const s=sel.has(l.dataset.p);l.classList.toggle("sel",s);const c=l.querySelector("input");if(c)c.checked=s});
  const t=$("todos"),q=itens.filter(i=>!i.fixa).length;if(t){t.checked=q&&sel.size===q;t.indeterminate=sel.size>0&&sel.size<q}
  const um=sel.size===1?itens.find(i=>sel.has(i.p)):null;
- $("barraSel").replaceChildren(...(sel.size?[el("div.selecao.solido",{},el("span",{},plural(sel.size,"selecionado","selecionados")),um&&el("a.botao",{href:link(um),download:""},"Baixar"),um&&el("button.botao",{onclick:()=>compartilhar(um)},"Compartilhar"),um&&el("button.botao",{onclick:()=>renomear(um)},"Renomear"),el("button.botao",{onclick:mover},"Mover"),el("button.botao",{onclick:excluir},"Excluir"))]:[]));
+ $("barraSel").replaceChildren(...(sel.size?[el("div.selecao.solido",{},el("span",{},plural(sel.size,"selecionado","selecionados")),um&&el("a.botao",{href:link(um),download:""},"Baixar"),um&&el("button.botao",{onclick:()=>compartilhar(um)},"Compartilhar"),um&&el("button.botao",{onclick:()=>renomear(um)},"Renomear"),el("button.botao",{onclick:mover},"Mover"),um&&/\.zip$/i.test(um.nome)?el("button.botao",{onclick:()=>tarefa("extrair",{p:um.p})},"Extrair"):el("button.botao",{onclick:()=>tarefa("compactar",{itens:[...sel],pasta:P})},"Compactar"),el("button.botao",{onclick:excluir},"Excluir"))]:[]));
  $("barraSel").style.display=sel.size?"contents":"none"}
 const link=(i,ver)=>`/arquivo?p=${encodeURIComponent(i.p)}&b=${i.b}${ver?"&ver=1":""}`;
 const recarregar=()=>{const[k,r]=rota();if(k==="arquivos")return verArquivos(r)};
 function ver(i){
  const x=i.nome.split(".").pop().toLowerCase(),u=link(i,true);let c;
- if(["pdf","txt"].includes(x))return void window.open(u,"_blank","noopener");
+ if(EDITAVEIS.includes(x)&&i.t<=1e6)return editar(i);
+ if(x==="pdf")return void window.open(u,"_blank","noopener");
  if(["jpg","jpeg","png","gif","webp","avif","bmp"].includes(x))c=el("img",{src:u,alt:i.nome});
+ else if(["heic","heif"].includes(x))c=el("img",{src:mini(i,true),alt:i.nome});
  else if(["mp4","webm","m4v","mov"].includes(x))c=el("video",{src:u,controls:true});
  else if(["mp3","wav","ogg","m4a","flac","opus","aac"].includes(x))c=el("audio",{src:u,controls:true});
  else c=el("p",{},"Esse tipo de arquivo não abre no navegador. Baixa pra ver no seu aparelho.");
@@ -1900,6 +2463,36 @@ function compartilhar(i){
  abrir(false,el("form",{onsubmit:async e=>{e.preventDefault();try{const r=await api("compartilhar",{p:i.p,dias:+d.value}),t=el("input",{readOnly:true,value:location.origin+r.link});
   abrir(false,el("div.corpo",{},el("h2",{},"Link pronto"),t,el("p.sub",{},"Quem tiver o link baixa sem senha, mas precisa estar na sua rede ou no seu Tailscale. Trocar a senha do painel cancela todos os links."),el("div.acoes",{},cancelar("Fechar"),el("button.botao.forte",{onclick:()=>{t.select();document.execCommand("copy");avisar("Link copiado.")}},"Copiar"))));t.select()}catch(x){erro.textContent=x.message}}},
   el("h2",{},`Compartilhar “${i.nome}”`),el("label",{},"O link vale por",d),erro,el("div.acoes",{},cancelar(),el("button.botao.forte",{},"Criar link"))))}
+const EDITAVEIS="txt md csv json xml html css js ts py sh yml yaml ini conf cfg log gd properties toml srt lua sql".split(" ");
+const mini=(i,g)=>`/mini?p=${encodeURIComponent(i.p)}&b=${i.b}${g?"&g=1":""}`;
+async function tarefa(rota,d){if(await tentar(()=>api(rota,d))){fechar();sel.clear();marcar();await tentar(atualizar)}}
+let tarefaVista="";
+function pintarTarefa(){const t=E.tarefa,c=$("tarefa");if(t?.fase==="pronto"&&t.id!==tarefaVista){tarefaVista=t.id;api("tarefa",{}).catch(()=>{});E.tarefa=null;avisar(t.nome+": pronto.");if(vista==="arquivos"&&!sel.size)tentar(recarregar);return}
+ if(!c)return;c.hidden=!t;if(t)redesenhar("tarefa",t,()=>t.fase==="erro"?[el("p",{},t.nome),el("p.erro",{},t.erro),el("button.botao",{onclick:async()=>{await tentar(()=>api("tarefa",{}));atualizar()}},"Entendi")]:[el("div.linha",{},el("span",{},t.nome),el("span",{},t.pct?t.pct+"%":"")),el("div.barra",{},el("i",{style:{width:t.pct+"%"}}))])}
+async function editar(i){const r=await tentar(()=>api("texto?p="+encodeURIComponent(i.p)));if(!r)return;let versao=r.versao,limpo=r.texto.replaceAll("\r\n","\n");const crlf=r.texto.includes("\r\n");
+ const t=el("textarea.editor",{spellcheck:false,"aria-label":"Texto de "+i.nome});t.value=limpo;
+ const salvar=async()=>{const x=await tentar(()=>api("texto",{p:i.p,texto:crlf?t.value.replaceAll("\n","\r\n"):t.value,versao}),"Salvo.");if(x){versao=x.versao;limpo=t.value}};
+ t.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"){e.preventDefault();salvar()}};
+ const sair=()=>t.value===limpo||confirmaSaida?fechar():(confirmaSaida=true,avisar("Tem mudança sem salvar. Clica de novo em Fechar pra descartar."));let confirmaSaida=false;
+ abrir(true,el("div.corpo",{},el("h2",{},i.nome),t,el("div.acoes",{},el("a.botao",{href:link(i),download:"",style:{marginRight:"auto"}},"Baixar"),el("button.botao",{onclick:sair},"Fechar"),el("button.botao.forte",{onclick:salvar},"Salvar"))));
+ caixa.oncancel=e=>{if(t.isConnected&&t.value!==limpo){e.preventDefault();sair()}};t.focus()}
+function criar(){abrir(false,el("div.corpo",{},el("h2",{},"Criar nessa pasta"),el("div.escolha",{},el("button",{onclick:novaPasta},ic("pasta"),"Pasta"),el("button",{onclick:novoTexto},ic("Documentos"),"Arquivo de texto"),!membro()&&el("button",{onclick:porLink},ic("enviar"),"Baixar de um link pro servidor")),el("div.acoes",{},cancelar())))}
+function novoTexto(){const n=campo("Nome do arquivo",{required:true,maxLength:120,value:"nota.txt"});formulario("Novo arquivo de texto",[n],"Criar",async()=>{let v=n.campo.value.trim();if(!v.includes("."))v+=".txt";await api("texto",{p:(P?P+"/":"")+v,texto:"",novo:true});await recarregar()})}
+function porLink(){const u=campo("Link do arquivo",{type:"url",required:true,placeholder:"https://"});formulario("Baixar de um link",[el("p.sub",{},"O servidor baixa sozinho, mesmo se você fechar essa página. Precisa ser o link direto do arquivo."),u],"Baixar",async()=>{await api("baixar-link",{url:u.campo.value,p:P});await atualizar()})}
+/* fotos */
+let album=[],quantas=0;
+async function verFotos(){const r=await api("fotos");album=r.itens;quantas=120;
+ pagina(el("div.topo",{},el("h1",{},"Fotos"),el("button.botao",{onclick:()=>irPara("Fotos")},"Abrir pasta Fotos")),
+  album.length?el("div",{id:"album"}):el("div.vidro.vazio",{},el("p",{},"Nenhuma foto ainda. Envia suas fotos e vídeos em Arquivos, na pasta Fotos, e eles aparecem aqui por data.")),el("p.sub",{style:{marginTop:"16px"}},r.total?plural(r.total,"foto ou vídeo","fotos e vídeos")+(r.total>album.length?`, mostrando os ${album.length} mais novos`:""):""));
+ if(album.length)desenharAlbum()}
+function desenharAlbum(){const c=$("album");c.replaceChildren();let mes="",g;
+ album.slice(0,quantas).forEach((i,k)=>{const m=new Date(i.data*1000).toLocaleDateString("pt-BR",{month:"long",year:"numeric"});if(m!==mes){mes=m;c.append(el("h2",{},m[0].toUpperCase()+m.slice(1)),g=el("div.fotos"))}
+  const v=i.tipo==="Vídeos",b=el("button",{"aria-label":i.nome,onclick:()=>verFoto(k)},v?[ic("Vídeos"),el("span",{},i.nome)]:el("img",{loading:"lazy",decoding:"async",src:mini(i),alt:"",onerror:e=>e.target.replaceWith(ic("Fotos"),el("span",{},i.nome))}));g.append(b)});
+ if(quantas<album.length)c.append(el("div",{style:{textAlign:"center",marginTop:"20px"}},el("button.botao",{onclick:()=>{quantas+=240;desenharAlbum()}},"Mostrar mais")))}
+function verFoto(k){const i=album[k],v=i.tipo==="Vídeos",m=v?el("video",{src:link(i,true),controls:true,autoplay:true}):el("img",{src:mini(i,true),alt:i.nome});
+ m.onerror=()=>m.replaceWith(el("p",{},"O navegador não abre esse formato. Baixa pra ver no seu aparelho."));
+ abrir(true,el("div.corpo",{id:"visor"},el("h2",{},i.nome),m,el("div.acoes",{},el("span.sub",{style:{marginRight:"auto",alignSelf:"center"}},data(i.data)),el("button.botao",{disabled:k===0,"aria-label":"Foto anterior",onclick:()=>verFoto(k-1)},"←"),el("button.botao",{disabled:k===album.length-1,"aria-label":"Próxima foto",onclick:()=>verFoto(k+1)},"→"),el("a.botao",{href:link(i),download:""},"Baixar"),cancelar("Fechar"))));
+ caixa.onkeydown=e=>{if(!$("visor"))return;if(e.key==="ArrowLeft"&&k>0)verFoto(k-1);if(e.key==="ArrowRight"&&k<album.length-1)verFoto(k+1)}}
 function novaPasta(){const n=campo("Nome da pasta",{required:true,maxLength:120});formulario("Nova pasta",[n],"Criar",async()=>{await api("pasta",{p:P,nome:n.campo.value});await recarregar()})}
 function renomear(i){const n=campo("Nome",{required:true,value:i.nome});formulario("Renomear",[n],"Salvar",async()=>{await api("renomear",{p:i.p,nome:n.campo.value});await recarregar()})}
 async function excluir(){const l=[...sel];if(await tentar(()=>api("excluir",{itens:l}),plural(l.length,"item foi","itens foram")+" pra lixeira."))recarregar()}
@@ -1919,11 +2512,11 @@ async function verLixeira(){
 
 /* envio de arquivos: um de cada vez, pra nao pesar no servidor */
 const fila=[];let enviando=false;
-function enfileirar(arqs){const p=P===".lixeira"?"":P;for(const a of arqs){const f=a.f||a,sub=a.sub??(f.webkitRelativePath||"").split("/").slice(0,-1).join("/");fila.push({f,p,sub,pct:0,st:"espera"})};desenharEnvios();proximo()}
+function enfileirar(arqs){const p=P.startsWith(".")?"":P;for(const a of arqs){const f=a.f||a,sub=a.sub??(f.webkitRelativePath||"").split("/").slice(0,-1).join("/");fila.push({f,p,sub,pct:0,st:"espera"})};desenharEnvios();proximo()}
 async function proximo(){
  if(enviando)return;const t=fila.find(x=>x.st==="espera");if(!t){return}
  enviando=true;t.st="indo";
- await new Promise(ok=>{const x=t.x=new XMLHttpRequest();x.open("PUT",`/api/enviar?p=${encodeURIComponent(t.p)}&nome=${encodeURIComponent(t.f.name)}${t.sub?"&sub="+encodeURIComponent(t.sub):""}`);
+ await new Promise(ok=>{const x=t.x=new XMLHttpRequest();x.open("PUT",`/api/enviar?p=${encodeURIComponent(t.p)}&nome=${encodeURIComponent(t.f.name)}&data=${Math.floor(t.f.lastModified/1000)}${t.sub?"&sub="+encodeURIComponent(t.sub):""}`);
   x.setRequestHeader("X-Liquid",sessao||"");x.setRequestHeader("Content-Type","application/octet-stream");
   x.upload.onprogress=e=>{t.pct=e.total?100*e.loaded/e.total:100;desenharEnvios()};
   x.onload=()=>{if(x.status===200)t.st="ok";else{t.st="erro";try{t.erro=JSON.parse(x.response).erro}catch{t.erro="Não deu pra enviar."}if(x.status===401)telaLogin()}ok()};
@@ -1942,7 +2535,7 @@ function desenharEnvios(){
 $("escolher").onchange=$("escolherPasta").onchange=e=>{enfileirar([...e.target.files]);e.target.value=""};
 async function abrirPasta(ent,sub){const l=[];if(ent.isFile){l.push({f:await new Promise((a,b)=>ent.file(a,b)),sub});return l}
  const lei=ent.createReader(),cam=sub?sub+"/"+ent.name:ent.name;for(;;){const x=await new Promise((a,b)=>lei.readEntries(a,b));if(!x.length)return l;for(const e of x)l.push(...await abrirPasta(e,cam))}}
-const temArquivo=e=>vista==="arquivos"&&P!==".lixeira"&&[...e.dataTransfer?.types||[]].includes("Files");
+const temArquivo=e=>vista==="arquivos"&&!P.startsWith(".lixeira")&&!P.startsWith(".busca/")&&[...e.dataTransfer?.types||[]].includes("Files");
 addEventListener("dragover",e=>{if([...e.dataTransfer?.types||[]].includes("Files"))e.preventDefault();if(temArquivo(e))$("conteudo").classList.add("soltar")});
 addEventListener("dragleave",e=>{if(!e.relatedTarget)$("conteudo").classList.remove("soltar")});
 addEventListener("drop",e=>{if([...e.dataTransfer?.types||[]].includes("Files"))e.preventDefault();$("conteudo").classList.remove("soltar");if(!temArquivo(e))return;
@@ -1973,12 +2566,25 @@ function gerenciar(a){const on=a.estado==="running";
   el("div.acoes",{},cancelar("Fechar"))))}
 
 /* espaco */
-const CORES={Fotos:"#f2b36b","Vídeos":"#e2705c","Músicas":"#c98bd0",Documentos:"#7fb2ea",Outros:"#9fb0b8",Lixeira:"#6d7b83",Nextcloud:"#3f8fd0",Minecraft:"#74b85a","Apps Docker":"#45b5ac",Sistema:"#c9d3d6"};
-async function verDiscos(){
- const r=await api("armazenamento"),d=r.dados;if(vista!=="discos")return;
+const CORES={Fotos:"#f2b36b","Vídeos":"#e2705c","Músicas":"#c98bd0",Documentos:"#7fb2ea",Outros:"#9fb0b8","Contas da família":"#d9d26a",Lixeira:"#6d7b83",Nextcloud:"#3f8fd0",Minecraft:"#74b85a","Apps Docker":"#45b5ac",Sistema:"#c9d3d6"};
+let abaM="desempenho";
+async function verMonitor(){
+ const abas=()=>el("div.abas",{role:"tablist"},[["desempenho","Desempenho"],["espaco","Espaço"]].map(([k,n])=>el("button.botao",{role:"tab","aria-selected":abaM===k,onclick:()=>{abaM=k;tentar(verMonitor)}},n)));
+ if(abaM==="espaco")return verDiscos(abas);
+ const r=await api("monitor");if(vista!=="monitor"||abaM!=="desempenho")return;
+ pagina(el("div.topo",{},el("h1",{},"Monitor"),el("button.botao",{onclick:()=>tentar(verMonitor)},"Atualizar")),abas(),
+  r.passado.length>1?el("div.graficos",{},grafico("Processador",r.passado,1,100,v=>Math.round(v)+"%"),grafico("Memória",r.passado,2,100,v=>Math.round(v)+"%"),grafico("Baixando",r.passado,3,0,v=>tam(v)+"/s"),grafico("Enviando",r.passado,4,0,v=>tam(v)+"/s")):el("div.vidro.vazio",{},"Os gráficos aparecem depois de uns 2 minutos com o painel ligado."),
+  el("h2",{},"Quem usa mais memória"),el("div.vidro.lista",{},r.processos.map(p=>el("div.item",{style:{minHeight:"50px"}},el("div.nome",{},p.nome==="java"?"java (Minecraft)":p.nome,p.n>1&&el("small",{},p.n+" processos")),el("span",{},tam(p.ram))))),el("p.sub",{style:{marginTop:"12px"}},"Programas que dividem memória aparecem um pouco maiores do que são."))}
+function grafico(nome,l,c,teto,f){const v=l.map(p=>p[c]),mx=teto||Math.max(1024,...v),W=600,A=130,t0=l[0][0],t1=l.at(-1)[0],X=t=>W*(t-t0)/(t1-t0||1),Y=x=>A-A*Math.min(1,x/mx);
+ const pts=l.map((p,i)=>X(p[0]).toFixed(1)+","+Y(v[i]).toFixed(1)).join(" "),h=t=>new Date(t*1000).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
+ const t=document.createElement("template");t.innerHTML=`<svg viewBox="0 0 ${W} ${A}" preserveAspectRatio="none" role="img"><path d="M0 ${A/2}H${W}M0 ${A}H${W}" stroke="rgb(var(--t)/.16)" vector-effect="non-scaling-stroke"/><polyline points="${pts}" fill="none" stroke="var(--luz)" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
+ const s=t.content.firstChild;s.setAttribute("aria-label",`${nome}: agora ${f(v.at(-1))}, máximo ${f(Math.max(...v))}`);
+ return el("div.vidro.bloco.grafico",{},el("div.linha",{},el("b",{},nome),el("span",{},f(v.at(-1)))),s,el("div.linha",{},el("small",{},h(t0)),el("small",{},"máximo "+f(Math.max(...v))),el("small",{},h(t1))))}
+async function verDiscos(abas){
+ const r=await api("armazenamento"),d=r.dados;if(vista!=="monitor"||abaM!=="espaco")return;
  const p=[];if(d){for(const[k,v]of Object.entries(d.tipos))p.push([k,v]);p.push(["Lixeira",d.lixeira],["Nextcloud",d.nextcloud||0],["Minecraft",d.minecraft||0],["Apps Docker",d.docker||0]);const s=p.reduce((a,x)=>a+x[1],0);p.push(["Sistema",Math.max(0,r.usado-s)])}
  const v=p.filter(x=>x[1]>0);
- pagina(el("div.topo",{},el("h1",{},"Espaço"),el("button.botao",{disabled:r.medindo,onclick:async()=>{await tentar(()=>api("medir",{}));verDiscos()}},r.medindo?"Medindo…":"Medir de novo")),
+ pagina(el("div.topo",{},el("h1",{},"Monitor"),el("button.botao",{disabled:r.medindo,onclick:async()=>{await tentar(()=>api("medir",{}));verDiscos(abas)}},r.medindo?"Medindo…":"Medir de novo")),abas(),
   el("div.vidro.bloco",{},el("p.grande",{},tam(r.livre)+" livres"),el("p.sub",{style:{marginBottom:"18px"}},`${tam(r.usado)} usados de ${tam(r.total)}`),
    d?[el("div.pilha",{role:"img","aria-label":v.map(x=>x[0]+" "+tam(x[1])).join(", ")},v.map(([k,b])=>el("i",{style:{width:100*b/r.total+"%",background:CORES[k]}}))),el("div.legenda",{},v.map(([k,b])=>el("div",{},el("i",{style:{background:CORES[k]}}),k,el("b",{},tam(b)))))]:el("p",{},"Medindo o disco pela primeira vez. Pode levar alguns minutos.")),
   el("h2",{},"Liberar espaço"),el("div.vidro.lista",{},
@@ -1986,16 +2592,17 @@ async function verDiscos(){
    el("div.item",{},el("div.nome",{},"Sobras do Docker",el("small",{},"Versões antigas de apps que ninguém usa mais")),el("button.botao",{onclick:async e=>{e.target.disabled=true;const x=await tentar(()=>api("limpar",{}));e.target.disabled=false;if(x)avisar("Limpo. "+(x.texto||"").replace("Total reclaimed space","Espaço liberado"))}},"Limpar"))),
   d?.grandes.length>0&&[el("h2",{},"Maiores arquivos"),el("div.vidro.lista",{},d.grandes.map(g=>{const q=g.p.split("/");return el("div.item",{},el("div.nome",{},q.at(-1),el("small",{},q.slice(0,-1).join(" / ")||"Meus arquivos")),el("span",{},tam(g.t)),el("button.botao",{onclick:()=>irPara(q.slice(0,-1).join("/"))},"Ver pasta"))}))]||"",
   r.discos.length>0&&[el("h2",{},"Discos do computador"),el("div.vidro.lista",{},r.discos.map(x=>el("div.item",{},ic("disco"),el("div.nome",{},x.nome,el("small",{},x.usb?"USB externo":x.ssd?"SSD":"HD")),el("span",{},tam(x.t)))))]||"");
- if(r.medindo){clearTimeout(verDiscos.t);verDiscos.t=setTimeout(()=>{if(vista==="discos"&&!caixa.open)tentar(verDiscos)},4000)}}
+ if(r.medindo){clearTimeout(verDiscos.t);verDiscos.t=setTimeout(()=>{if(vista==="monitor"&&abaM==="espaco"&&!caixa.open)tentar(()=>verDiscos(abas))},4000)}}
 
 /* ajustes */
-const ABAS=[["visual","Aparência"],["backup","Backup"],["rede","Rede"],["sistema","Sistema"]];
+const ABAS=[["visual","Aparência"],["contas","Contas"],["backup","Backup"],["rede","Rede"],["sistema","Sistema"]];
 let aba="visual";
 async function verAjustes(){
+ if(membro()&&!["visual","sistema"].includes(aba))aba="visual";
  const c=el("div",{id:"aba"});
- pagina(el("div.topo",{},el("h1",{},"Ajustes")),el("div.abas",{role:"tablist"},ABAS.map(([k,n])=>el("button.botao",{role:"tab","aria-selected":aba===k,onclick:()=>{aba=k;tentar(verAjustes)}},n))),c);
- const f=await({visual:abaVisual,backup:abaBackup,rede:abaRede,sistema:abaSistema})[aba]();
- if($("aba")===c){chaves={};c.replaceChildren(...f.flat().filter(Boolean));if(aba==="sistema")pintarAtual()}}
+ pagina(el("div.topo",{},el("h1",{},"Ajustes")),el("div.abas",{role:"tablist"},ABAS.filter(a=>!membro()||["visual","sistema"].includes(a[0])).map(([k,n])=>el("button.botao",{role:"tab","aria-selected":aba===k,onclick:()=>{aba=k;tentar(verAjustes)}},n))),c);
+ const f=await({visual:abaVisual,contas:abaContas,backup:abaBackup,rede:abaRede,sistema:abaSistema})[aba]();
+ if($("aba")===c){chaves={};c.replaceChildren(...f.flat(2).filter(Boolean));if(aba==="sistema"&&!membro())pintarAtual()}}
 const grupo=(atual,ops,ao)=>el("div.temas",{},ops.map(([k,n,cor])=>el("button.botao",{"aria-pressed":atual===k,onclick:()=>ao(k)},cor&&el("i",{style:{background:cor}}),n)));
 const opcao=(n,...f)=>el("div.opcao",{},el("span",{},n),...f);
 function abaVisual(){
@@ -2024,6 +2631,14 @@ $("escolherPapel").onchange=async e=>{const f=e.target.files[0];e.target.value="
  await tentar(async()=>{const im=await createImageBitmap(f).catch(()=>{throw new Error("Essa imagem não abriu. Tenta uma foto JPG ou PNG.")}),k=Math.min(1,2560/Math.max(im.width,im.height)),c=el("canvas",{width:Math.round(im.width*k),height:Math.round(im.height*k)}),x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);
   const b=await new Promise(r=>c.toBlob(r,"image/jpeg",.86)),r=await fetch("/api/papel",{method:"PUT",headers:{"X-Liquid":sessao||""},body:b}),j=await r.json();if(!r.ok)throw new Error(j.erro);await atualizar();if(vista==="ajustes")await verAjustes()},"Foto aplicada.")};
 const quando=s=>s?new Date(s*1000).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}):"nunca";
+async function abaContas(){
+ const l=await api("contas"),cota=v=>campo("Espaço em GB (0 é sem limite)",{type:"number",min:0,max:100000,value:v,required:true});
+ const nova=()=>{const n=campo("Nome, que ela usa pra entrar",{required:true,minLength:2,maxLength:24}),s=campo("Senha",{type:"password",required:true,minLength:8,autocomplete:"new-password"}),c=cota(20);formulario("Nova conta",[n,s,c],"Criar conta",async()=>{await api("contas",{acao:"criar",nome:n.campo.value,senha:s.campo.value,cota:+c.campo.value});await verAjustes()})};
+ const mudar=m=>{const s=campo("Senha nova (vazio mantém a atual)",{type:"password",minLength:8,autocomplete:"new-password"}),c=cota(m.cota);formulario("Conta de "+m.nome,[c,s],"Salvar",async()=>{await api("contas",{acao:"editar",id:m.id,cota:+c.campo.value,senha:s.campo.value});await verAjustes()})};
+ return[el("p.sub",{style:{maxWidth:"640px",marginBottom:"16px"}},"Cada pessoa tem os próprios arquivos, fotos e aparência, e todos dividem a pasta Compartilhado. Elas não mexem nos apps nem no servidor."),
+  l.length>0&&el("div.vidro.lista",{style:{maxWidth:"640px",marginBottom:"18px"}},l.map(m=>el("div.item",{},el("div.nome",{},m.nome,el("small",{},tam(m.usado)+(m.cota?` de ${m.cota} GB`:", sem limite"))),el("button.botao",{onclick:()=>mudar(m),"aria-label":"Editar "+m.nome},"Editar"),el("button.botao.leve",{"aria-label":"Apagar conta de "+m.nome,onclick:()=>formulario(`Apagar a conta de ${m.nome}?`,[el("p",{},"Ela não entra mais. Os arquivos dela vão pra sua lixeira, e a lixeira dela é apagada pra sempre.")],"Apagar conta",async()=>{await api("contas",{acao:"apagar",id:m.id,nome:m.nome});await verAjustes()},true)},"Apagar")))),
+  el("button.botao.forte",{onclick:nova},"Nova conta"),
+  el("p.sub",{style:{maxWidth:"640px",marginTop:"20px"}},"No painel você não vê os arquivos das outras contas, mas quem tem acesso ao terminal do servidor consegue.")]}
 async function abaBackup(){
  const r=await api("backup"),c=r.config,st=r.estado,N={arquivos:["Meus arquivos","Tudo que você enviou pelo painel"],minecraft:["Minecraft","Mundos e backups do Crafty"],nextcloud:["Nextcloud","Fotos, contas e configurações. Ele pausa por alguns minutos durante a cópia"]};
  if(st.rodando){clearTimeout(abaBackup.t);abaBackup.t=setTimeout(()=>{if(vista==="ajustes"&&aba==="backup"&&!caixa.open)tentar(verAjustes)},4000)}
@@ -2045,9 +2660,9 @@ async function abaRede(){
 function abaSistema(){
  const a=campo("Senha atual",{type:"password",required:true,autocomplete:"current-password"}),n=campo("Senha nova",{type:"password",required:true,minLength:8,autocomplete:"new-password"}),erro=el("p.erro",{role:"alert"});
  const energia=(acao,t,txt)=>()=>{const s=campo("Senha do painel",{type:"password",required:true,autocomplete:"current-password"});formulario(t,[el("p",{},txt),s],acao==="desligar"?"Desligar":"Reiniciar",async()=>{await api("energia",{acao,senha:s.campo.value});avisar(acao==="desligar"?"Desligando o servidor.":"Reiniciando. Volta em alguns minutos.")},true)};
- return[el("h2",{style:{marginTop:"0"}},"Atualizações"),el("div.vidro.bloco.estreito",{id:"atual"}),
+ return[!membro()&&[el("h2",{style:{marginTop:"0"}},"Atualizações"),el("div.vidro.bloco.estreito",{id:"atual"})],
   el("h2",{},"Trocar a senha"),el("form.vidro.bloco.estreito",{onsubmit:async e=>{e.preventDefault();erro.textContent="";try{await api("senha",{atual:a.campo.value,nova:n.campo.value});e.target.reset();avisar("Senha trocada. Os outros aparelhos vão ter que entrar de novo.")}catch(x){erro.textContent=x.message}}},a,n,erro,el("button.botao.forte",{},"Trocar senha")),
-  el("h2",{},"Energia"),el("div.temas",{},el("button.botao",{onclick:energia("reiniciar","Reiniciar o servidor?","O Minecraft, o Nextcloud e os apps saem do ar por alguns minutos. Se o Acer não voltar sozinho, alguém precisa ir até ele.")},"Reiniciar servidor"),el("button.botao",{onclick:energia("desligar","Desligar o servidor?","Depois disso não dá pra ligar pela internet. Alguém precisa apertar o botão no Acer.")},"Desligar servidor")),
+  !membro()&&[el("h2",{},"Energia"),el("div.temas",{},el("button.botao",{onclick:energia("reiniciar","Reiniciar o servidor?","O Minecraft, o Nextcloud e os apps saem do ar por alguns minutos. Se o Acer não voltar sozinho, alguém precisa ir até ele.")},"Reiniciar servidor"),el("button.botao",{onclick:energia("desligar","Desligar o servidor?","Depois disso não dá pra ligar pela internet. Alguém precisa apertar o botão no Acer.")},"Desligar servidor"))],
   el("h2",{},"Sessão"),el("button.botao",{onclick:async()=>{await tentar(()=>api("sair",{}));telaLogin()}},"Sair do painel"),el("p.sub",{style:{marginTop:"28px"}},`MV OS ${E.versao} em ${E.host}`)]}
 let atualizando=false;
 function pintarAtual(){const u=E.atualizacao;redesenhar("atual",[u,atualizando,E.versao],()=>{
@@ -2060,22 +2675,162 @@ function pintarAtual(){const u=E.atualizacao;redesenhar("atual",[u,atualizando,E
 async function atualizarPainel(){
  if(fila.some(t=>t.st==="indo"||t.st==="espera"))return avisar("Espera os envios terminarem antes de atualizar.");
  const antes=E.versao;if(!await tentar(()=>api("atualizar",{acao:"instalar"})))return;atualizando=true;pintarAtual();
- for(let i=0;i<60;i++){await new Promise(r=>setTimeout(r,3000));try{const r=await fetch("/api/estado",{headers:{"X-Liquid":sessao||""}});if(r.status===401)return location.reload();if((await r.json()).versao!==antes)return location.reload()}catch{}}
+ for(let i=0;i<120;i++){await new Promise(r=>setTimeout(r,3000));try{const r=await fetch("/api/estado",{headers:{"X-Liquid":sessao||""}});if(r.status===401)return location.reload();if((await r.json()).versao!==antes)return location.reload()}catch{}}
  atualizando=false;pintarAtual();avisar("A atualização não terminou, então a versão antiga continua funcionando.")}
 
 /* ciclo */
-function pintar(){if(!E||$("painel").hidden)return;$("maquina").textContent=`${E.host} · versão ${E.versao}`;if(vista==="inicio"&&$("hora"))pintarInicio();if(vista==="apps"&&$("loja"))pintarApps();if(vista==="ajustes"&&$("atual"))pintarAtual();
- const a=document.querySelector("#secoes [data-k=ajustes]");a.classList.toggle("novo",E.atualizacao.tem);E.atualizacao.tem?a.setAttribute("aria-label","Ajustes, tem atualização"):a.removeAttribute("aria-label")}
-function chegou(e){E=e;const v=JSON.stringify(e.visual),mexendo=document.activeElement?.type==="range";if(!mexendo&&(v!==JSON.stringify(V)||e.papel.split("&")[0]!==papelUrl.split("&")[0]))aplicar(e.visual,e.papel)}
+function pintar(){if(!E||$("painel").hidden)return;$("maquina").textContent=`${E.conta||E.host} · versão ${E.versao}`;pintarTarefa();if(vista==="inicio"&&$("hora"))pintarInicio();if(vista==="apps"&&$("loja"))pintarApps();if(vista==="ajustes"&&$("atual"))pintarAtual();
+ if(membro())return;const a=document.querySelector("#secoes [data-k=ajustes]");a.classList.toggle("novo",E.atualizacao.tem);E.atualizacao.tem?a.setAttribute("aria-label","Ajustes, tem atualização"):a.removeAttribute("aria-label")}
+function chegou(e){const troca=!E||E.conta!==e.conta;E=e;if(troca)montarMenu();const v=JSON.stringify(e.visual),mexendo=document.activeElement?.type==="range";if(!mexendo&&(v!==JSON.stringify(V)||e.papel.split("&")[0]!==papelUrl.split("&")[0]))aplicar(e.visual,e.papel)}
 async function atualizar(){chegou(await api("estado"));pintar()}
-function telaLogin(){clearInterval(relogio);sessao=null;mem.por("sessao",null);if(caixa.open)fechar();$("painel").hidden=true;$("login").hidden=false;$("senha").focus()}
+function telaLogin(){clearInterval(relogio);sessao=null;mem.por("sessao",null);if(caixa.open)fechar();$("painel").hidden=true;$("login").hidden=false;E=null;($("usuario").value?$("senha"):$("usuario")).focus()}
 async function comecar(){chegou(await api("estado"));$("login").hidden=true;$("painel").hidden=false;await mostrar();let falhou=0;clearInterval(relogio);
- relogio=setInterval(()=>{if(document.hidden||atualizando||!["inicio","apps","ajustes"].includes(vista))return;atualizar().then(()=>falhou=0,()=>{if(++falhou===3&&!$("painel").hidden)avisar("Sem conexão com o servidor. Tentando de novo…")})},3000)}
+ relogio=setInterval(()=>{if(document.hidden||atualizando||!(["inicio","apps","ajustes"].includes(vista)||E?.tarefa))return;atualizar().then(()=>falhou=0,()=>{if(++falhou===3&&!$("painel").hidden)avisar("Sem conexão com o servidor. Tentando de novo…")})},3000)}
 if(!V.nome)V={nome:"MV OS"};
 $("fLogin").onsubmit=async ev=>{ev.preventDefault();$("erroLogin").textContent="";
- try{const r=await fetch("/api/entrar",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({senha:$("senha").value})}),j=await r.json();if(!r.ok)throw new Error(j.erro);
+ try{const r=await fetch("/api/entrar",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({usuario:$("usuario").value,senha:$("senha").value})}),j=await r.json();if(!r.ok)throw new Error(j.erro);
   sessao=j.sessao;mem.por("sessao",sessao);$("senha").value="";await comecar()}catch(e){$("erroLogin").textContent=e.message||"Não deu pra entrar.";$("senha").select()}};
 sessao?comecar().catch(()=>telaLogin()):telaLogin();
+FIM_MVOS_ARQUIVO
+cat > "$PASTA/icone.b64" <<'FIM_MVOS_ARQUIVO'
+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
+AAAAAElFTkSuQmCC
 FIM_MVOS_ARQUIVO
 chown -R root:root "$PASTA"; chmod 755 "$PASTA"; chmod 644 "$PASTA"/*; chmod 755 "$PASTA/ajudante.py"
 

@@ -4,13 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>MV OS</title>
+<link rel="icon" href="icone.png">
+<link rel="apple-touch-icon" href="icone.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="MV OS">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="estilo.css">
 </head>
 <body>
 <main id="login" hidden>
   <form class="vidro" id="fLogin">
     <h1 id="tituloLogin">MV OS</h1>
-    <label>Senha do painel<input type="password" id="senha" autocomplete="current-password" required></label>
+    <label>Usuário<input id="usuario" autocomplete="username" autocapitalize="none" placeholder="Vazio se você for o dono"></label>
+    <label>Senha<input type="password" id="senha" autocomplete="current-password" required></label>
     <p class="erro" id="erroLogin" role="alert"></p>
     <button class="botao forte">Entrar</button>
   </form>

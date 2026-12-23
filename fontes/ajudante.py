@@ -246,7 +246,7 @@ MV = "/var/lib/mvos"
 PONTO = "/run/mvos-backup"
 UUID = re.compile(r"[A-Za-z0-9-]{4,40}")
 FONTES = {
-    "arquivos": [ARQUIVOS],
+    "arquivos": [ARQUIVOS, "/srv/liquidos/membros"],
     "minecraft": ["/var/opt/minecraft/crafty/crafty-4/servers", "/var/opt/minecraft/crafty/crafty-4/backups", "/var/opt/minecraft/crafty/crafty-4/app/config"],
     "nextcloud": ["/var/snap/nextcloud/common/nextcloud/data"],
 }
@@ -338,6 +338,8 @@ def backup_rodar():
             for origem in FONTES[nome]:
                 if os.path.isdir(origem):
                     sub = nome if len(FONTES[nome]) == 1 else f"{nome}/{os.path.basename(origem)}"
+                    if nome == "arquivos":
+                        sub = "arquivos" if origem == ARQUIVOS else "contas da familia"
                     if nome == "nextcloud":
                         sub = "nextcloud/data"
                     avisos.append(copiar(origem, f"{raiz}/{sub}", f"{antigos}/{sub}"))

@@ -7,10 +7,10 @@ cd "$(dirname "$0")"
 cat <<'TOPO'
 #!/usr/bin/env bash
 # MV OS @V@ - painel para Ubuntu Server
-# Novidade: Personalização completa: papel de parede, cores, modo claro, ícones e ordem dos apps
-# Novidade: Backup automático em HD externo
-# Novidade: Pasta de rede, links de compartilhamento e envio de pastas inteiras
-# Novidade: Atualizações pela internet
+# Novidade: Contas pra família, cada uma com seus arquivos, sua senha e seu limite de espaço
+# Novidade: Fotos organizadas por mês, inclusive as do iPhone
+# Novidade: Busca, editor de texto, compactar e extrair .zip, e baixar de um link
+# Novidade: Monitor com gráficos das últimas 24 horas e avisos na tela inicial
 #
 #   Instalar:      sudo bash instalar-mv-os.sh
 #   Atualizar pela rede:  sudo bash instalar-mv-os.sh --repo SEU-USUARIO/mv-os
@@ -65,6 +65,9 @@ if ! command -v docker >/dev/null; then
   apt-get update -qq && apt-get install -y docker.io >/dev/null
 fi
 command -v rsync >/dev/null || { apt-get update -qq && apt-get install -y rsync >/dev/null; }
+# Leitor de imagens da galeria. Se nao instalar, o resto continua funcionando
+python3 -c "import PIL" 2>/dev/null || { apt-get -o DPkg::Lock::Timeout=60 update -qq && apt-get -o DPkg::Lock::Timeout=60 install -y python3-pil; } >/dev/null 2>&1 || echo "Aviso: a galeria vai ficar sem miniaturas."
+python3 -c "import pillow_heif" 2>/dev/null || apt-get -o DPkg::Lock::Timeout=60 install -y python3-pillow-heif >/dev/null 2>&1 || true
 systemctl enable --now docker >/dev/null 2>&1 || echo "Aviso: o Docker nao ligou, entao a loja de apps nao vai funcionar ainda."
 id liquidos >/dev/null 2>&1 || useradd --system --no-create-home --home-dir "$DADOS" --shell /usr/sbin/nologin liquidos
 rm -rf "$PASTA.antigo"; [ ! -d "$PASTA" ] || cp -a "$PASTA" "$PASTA.antigo"  # pra voltar se der errado
@@ -72,7 +75,7 @@ mkdir -p "$PASTA"
 install -d -o liquidos -g liquidos -m 700 "$DADOS"
 install -d -o liquidos -g liquidos -m 755 "$RAIZ"
 TOPO
-for f in server.py ajudante.py catalogo.json index.html estilo.css app.js; do
+for f in server.py ajudante.py catalogo.json index.html estilo.css app.js icone.b64; do
   echo "cat > \"\$PASTA/$f\" <<'FIM_MVOS_ARQUIVO'"; cat $f; echo FIM_MVOS_ARQUIVO
 done
 cat <<'BASE'
