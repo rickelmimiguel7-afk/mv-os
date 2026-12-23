@@ -141,7 +141,7 @@ pre{background:rgb(var(--f)/0.4);border-radius:12px;padding:14px;max-height:56dv
  .arq{grid-template-columns:38px 28px minmax(0,1fr) 76px}.arq .d{display:none}
  .item{flex-wrap:wrap}.item>.nome{flex:1 1 150px}
 }
-@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
 
 /* fundo com foto: vidro fosco de verdade nos blocos da tela inicial */
 [data-fundo=papel] .vidro{-webkit-backdrop-filter:blur(calc(4px + var(--vidro)*26px));backdrop-filter:blur(calc(4px + var(--vidro)*26px));background-color:rgb(var(--f)/.28)}
@@ -181,3 +181,33 @@ select{font:inherit;color:inherit;background:var(--solido);border:1px solid rgb(
 .grafico svg{width:100%;height:130px;overflow:visible;margin-top:10px}
 .grafico .linha b{font-weight:500}
 @media(max-width:780px){.fotos{grid-template-columns:repeat(3,1fr);gap:3px}.fotos button{border-radius:4px}.busca{max-width:none;flex:1 1 100%;order:9}#envios{bottom:90px}}
+
+/* efeitos */
+.porcento{font-size:2rem;font-weight:350;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.barra.viva{height:12px;margin:10px 0 12px}.barra.viva i{transition:none;position:relative;overflow:hidden}
+#secoes a,.botao,.arq,.setas button{transition:background-color .18s,border-color .18s,transform .12s}
+.carta{transition:transform .22s cubic-bezier(.2,.8,.3,1)}
+@keyframes subir{from{opacity:0;transform:translateY(16px)}}
+@keyframes surgir{from{opacity:0}}
+@keyframes abrir{from{opacity:0;transform:scale(.95) translateY(12px)}}
+@keyframes avisar{from{opacity:0;transform:translate(-50%,20px)}}
+@keyframes brilho{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+@keyframes mare{from{transform:translate3d(-2%,-1%,0) scale(1.06)}to{transform:translate3d(2%,2%,0) scale(1.12)}}
+@keyframes pulsar{50%{box-shadow:0 0 0 5px rgb(141 240 176/.18)}}
+#conteudo.entra>*{animation:surgir .28s ease-out both}
+.troca>*{animation:surgir .25s ease-out both}
+dialog[open],dialog[open]::backdrop,#envios{animation:surgir .18s ease-out}
+:is([data-efeitos=normal],[data-efeitos=completo]) #conteudo.entra>*,:is([data-efeitos=normal],[data-efeitos=completo]) .troca>*{animation:subir .4s cubic-bezier(.2,.8,.3,1) both}
+:is([data-efeitos=normal],[data-efeitos=completo]) #conteudo.entra>:nth-child(2){animation-delay:.05s}
+:is([data-efeitos=normal],[data-efeitos=completo]) #conteudo.entra>:nth-child(n+3){animation-delay:.1s}
+:is([data-efeitos=normal],[data-efeitos=completo]) dialog[open]{animation:abrir .26s cubic-bezier(.2,.9,.3,1.1)}
+:is([data-efeitos=normal],[data-efeitos=completo]) #aviso{animation:avisar .3s cubic-bezier(.2,.9,.3,1.1)}
+:is([data-efeitos=normal],[data-efeitos=completo]) .botao:active:not(:disabled),:is([data-efeitos=normal],[data-efeitos=completo]) .icone:active{transform:scale(.96)}
+:is([data-efeitos=normal],[data-efeitos=completo]) .barra.viva i::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,#fff9,transparent);animation:brilho 1.6s linear infinite}
+@media(hover:hover){:is([data-efeitos=normal],[data-efeitos=completo]) .carta:hover{transform:translateY(-4px)}}
+[data-efeitos=completo] body::before{inset:-6%;animation:mare 26s ease-in-out infinite alternate;will-change:transform}
+[data-efeitos=completo] .ponto.ok{animation:pulsar 2.8s ease-in-out infinite}
+:is([data-efeitos=leve],[data-efeitos=desligado]) :is(.vidro,#menu,#login .vidro){-webkit-backdrop-filter:none!important;backdrop-filter:none!important;box-shadow:inset 0 1px 0 rgb(var(--t)/.2)}
+:is([data-efeitos=leve],[data-efeitos=desligado])[data-fundo=papel] .vidro{background-color:color-mix(in srgb,var(--solido) 84%,transparent)}
+[data-efeitos=leve] .app a:hover .icone,[data-efeitos=leve] .app button:hover .icone{transform:none}
+[data-efeitos=desligado] *,[data-efeitos=desligado] *::before,[data-efeitos=desligado] *::after,[data-efeitos=desligado] ::backdrop{animation:none!important;transition:none!important}

@@ -7,10 +7,9 @@ cd "$(dirname "$0")"
 cat <<'TOPO'
 #!/usr/bin/env bash
 # MV OS @V@ - painel para Ubuntu Server
-# Novidade: Contas pra família, cada uma com seus arquivos, sua senha e seu limite de espaço
-# Novidade: Fotos organizadas por mês, inclusive as do iPhone
-# Novidade: Busca, editor de texto, compactar e extrair .zip, e baixar de um link
-# Novidade: Monitor com gráficos das últimas 24 horas e avisos na tela inicial
+# Novidade: Barra de progresso com porcentagem nas atualizações
+# Novidade: Animações e efeitos que se adaptam à velocidade de cada aparelho
+# Novidade: Opção de escolher ou desligar os efeitos em Ajustes, na aba Aparência
 #
 #   Instalar:      sudo bash instalar-mv-os.sh
 #   Atualizar pela rede:  sudo bash instalar-mv-os.sh --repo SEU-USUARIO/mv-os
@@ -56,6 +55,17 @@ if [ "${1:-}" = "--repo" ]; then
 fi
 export DEBIAN_FRONTEND=noninteractive
 
+# Conta pro painel em que ponto a atualizacao esta
+AUTO=""; [ "${1:-}" != "--auto" ] || AUTO=sim
+prog() {
+  [ -n "$AUTO" ] || return 0
+  printf '{"pct": %d, "etapa": "%s", "erro": "%s", "quando": %d}' "$1" "$2" "${3:-}" "$(date +%s)" > /run/mvos-atualizacao.tmp
+  chmod 644 /run/mvos-atualizacao.tmp; mv /run/mvos-atualizacao.tmp /run/mvos-atualizacao.json
+}
+FIM_OK=""
+trap '[ -n "$FIM_OK" ] || prog 100 "Parou" "A atualização não terminou. O painel continua na versão que estava funcionando."' EXIT
+prog 32 "Preparando o servidor"
+
 command -v python3 >/dev/null || { apt-get update && apt-get install -y python3; }
 if ! systemctl is-active --quiet liquidos && ss -Hltn "sport = :$PORTA" | grep -q .; then
   echo "A porta $PORTA ja esta sendo usada por outro programa. Nada foi instalado."; exit 1
@@ -68,9 +78,11 @@ command -v rsync >/dev/null || { apt-get update -qq && apt-get install -y rsync 
 # Leitor de imagens da galeria. Se nao instalar, o resto continua funcionando
 python3 -c "import PIL" 2>/dev/null || { apt-get -o DPkg::Lock::Timeout=60 update -qq && apt-get -o DPkg::Lock::Timeout=60 install -y python3-pil; } >/dev/null 2>&1 || echo "Aviso: a galeria vai ficar sem miniaturas."
 python3 -c "import pillow_heif" 2>/dev/null || apt-get -o DPkg::Lock::Timeout=60 install -y python3-pillow-heif >/dev/null 2>&1 || true
+prog 50 "Guardando a versão atual"
 systemctl enable --now docker >/dev/null 2>&1 || echo "Aviso: o Docker nao ligou, entao a loja de apps nao vai funcionar ainda."
 id liquidos >/dev/null 2>&1 || useradd --system --no-create-home --home-dir "$DADOS" --shell /usr/sbin/nologin liquidos
 rm -rf "$PASTA.antigo"; [ ! -d "$PASTA" ] || cp -a "$PASTA" "$PASTA.antigo"  # pra voltar se der errado
+prog 60 "Instalando os arquivos novos"
 mkdir -p "$PASTA"
 install -d -o liquidos -g liquidos -m 700 "$DADOS"
 install -d -o liquidos -g liquidos -m 755 "$RAIZ"
@@ -111,7 +123,9 @@ FIM
 [ -f "$DADOS/config.json" ] || criar_senha
 systemctl daemon-reload
 systemctl enable liquidos >/dev/null 2>&1
+prog 78 "Reiniciando o painel"
 systemctl restart liquidos
+prog 88 "Conferindo se está tudo funcionando"
 responde() {
   for _ in $(seq 15); do
     sleep 1
@@ -129,6 +143,8 @@ if ! responde; then
   exit 1
 fi
 rm -rf "$PASTA.antigo"
+FIM_OK=sim
+prog 100 "Pronto"
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
   echo "O firewall esta ligado. Libera o painel com: sudo ufw allow $PORTA/tcp"
 fi

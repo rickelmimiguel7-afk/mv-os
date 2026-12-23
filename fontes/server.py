@@ -4,7 +4,7 @@ import base64, collections, getpass, hashlib, hmac, http.client, json, mimetypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-VERSAO = "1.1"
+VERSAO = "1.1.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
@@ -997,6 +997,8 @@ class Painel(BaseHTTPRequestHandler):
             return self.enviar(fotos())
         if rota == "/api/texto":
             return self.enviar(ler_texto(q.get("p")))
+        if rota == "/api/progresso":
+            return self.enviar((ler("/run/mvos-atualizacao.json") or "{}").encode())
         if rota == "/api/monitor":
             return self.enviar({"passado": list(medidor.passado), "processos": processos()})
         if rota == "/api/contas":

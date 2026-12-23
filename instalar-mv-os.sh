@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# MV OS 1.1 - painel para Ubuntu Server
-# Novidade: Contas pra família, cada uma com seus arquivos, sua senha e seu limite de espaço
-# Novidade: Fotos organizadas por mês, inclusive as do iPhone
-# Novidade: Busca, editor de texto, compactar e extrair .zip, e baixar de um link
-# Novidade: Monitor com gráficos das últimas 24 horas e avisos na tela inicial
+# MV OS 1.1.0 - painel para Ubuntu Server
+# Novidade: Barra de progresso com porcentagem nas atualizações
+# Novidade: Animações e efeitos que se adaptam à velocidade de cada aparelho
+# Novidade: Opção de escolher ou desligar os efeitos em Ajustes, na aba Aparência
 #
 #   Instalar:      sudo bash instalar-mv-os.sh
 #   Atualizar pela rede:  sudo bash instalar-mv-os.sh --repo SEU-USUARIO/mv-os
@@ -49,6 +48,17 @@ if [ "${1:-}" = "--repo" ]; then
 fi
 export DEBIAN_FRONTEND=noninteractive
 
+# Conta pro painel em que ponto a atualizacao esta
+AUTO=""; [ "${1:-}" != "--auto" ] || AUTO=sim
+prog() {
+  [ -n "$AUTO" ] || return 0
+  printf '{"pct": %d, "etapa": "%s", "erro": "%s", "quando": %d}' "$1" "$2" "${3:-}" "$(date +%s)" > /run/mvos-atualizacao.tmp
+  chmod 644 /run/mvos-atualizacao.tmp; mv /run/mvos-atualizacao.tmp /run/mvos-atualizacao.json
+}
+FIM_OK=""
+trap '[ -n "$FIM_OK" ] || prog 100 "Parou" "A atualização não terminou. O painel continua na versão que estava funcionando."' EXIT
+prog 32 "Preparando o servidor"
+
 command -v python3 >/dev/null || { apt-get update && apt-get install -y python3; }
 if ! systemctl is-active --quiet liquidos && ss -Hltn "sport = :$PORTA" | grep -q .; then
   echo "A porta $PORTA ja esta sendo usada por outro programa. Nada foi instalado."; exit 1
@@ -61,9 +71,11 @@ command -v rsync >/dev/null || { apt-get update -qq && apt-get install -y rsync 
 # Leitor de imagens da galeria. Se nao instalar, o resto continua funcionando
 python3 -c "import PIL" 2>/dev/null || { apt-get -o DPkg::Lock::Timeout=60 update -qq && apt-get -o DPkg::Lock::Timeout=60 install -y python3-pil; } >/dev/null 2>&1 || echo "Aviso: a galeria vai ficar sem miniaturas."
 python3 -c "import pillow_heif" 2>/dev/null || apt-get -o DPkg::Lock::Timeout=60 install -y python3-pillow-heif >/dev/null 2>&1 || true
+prog 50 "Guardando a versão atual"
 systemctl enable --now docker >/dev/null 2>&1 || echo "Aviso: o Docker nao ligou, entao a loja de apps nao vai funcionar ainda."
 id liquidos >/dev/null 2>&1 || useradd --system --no-create-home --home-dir "$DADOS" --shell /usr/sbin/nologin liquidos
 rm -rf "$PASTA.antigo"; [ ! -d "$PASTA" ] || cp -a "$PASTA" "$PASTA.antigo"  # pra voltar se der errado
+prog 60 "Instalando os arquivos novos"
 mkdir -p "$PASTA"
 install -d -o liquidos -g liquidos -m 700 "$DADOS"
 install -d -o liquidos -g liquidos -m 755 "$RAIZ"
@@ -74,7 +86,7 @@ import base64, collections, getpass, hashlib, hmac, http.client, json, mimetypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-VERSAO = "1.1"
+VERSAO = "1.1.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
@@ -1067,6 +1079,8 @@ class Painel(BaseHTTPRequestHandler):
             return self.enviar(fotos())
         if rota == "/api/texto":
             return self.enviar(ler_texto(q.get("p")))
+        if rota == "/api/progresso":
+            return self.enviar((ler("/run/mvos-atualizacao.json") or "{}").encode())
         if rota == "/api/monitor":
             return self.enviar({"passado": list(medidor.passado), "processos": processos()})
         if rota == "/api/contas":
@@ -1712,7 +1726,16 @@ def tamanhos():
     print(json.dumps(saida))
 
 
-def baixar_painel():
+def progresso(pct, etapa, erro=""):
+    """O painel le esse arquivo pra mostrar a barra da atualizacao."""
+    tmp = "/run/mvos-atualizacao.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"pct": pct, "etapa": etapa, "erro": erro, "quando": time.time()}, f, ensure_ascii=False)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, "/run/mvos-atualizacao.json")
+
+
+def baixar_painel(mostrar=False):
     """Baixa o instalador do repositorio que o dono definiu no terminal. O painel nao consegue trocar esse endereco."""
     try:
         with open("/etc/liquidos-repo") as f:
@@ -1724,7 +1747,11 @@ def baixar_painel():
     url = f"https://raw.githubusercontent.com/{repo}/HEAD/instalar-mv-os.sh?t={int(time.time())}"
     try:
         with urllib.request.urlopen(url, timeout=30) as r:
-            dados = r.read(5_000_001)
+            total, dados = int(r.headers.get("Content-Length") or 0), b""
+            while len(dados) <= 5_000_000 and (b := r.read(16384)):
+                dados += b
+                if mostrar and total:
+                    progresso(min(25, int(25 * len(dados) / total)), "Baixando a versão nova")
     except urllib.error.HTTPError as e:
         falha("Não achei o instalar-mv-os.sh no GitHub. O repositório é público?" if e.code == 404 else f"O GitHub respondeu com erro {e.code}.")
     except OSError:
@@ -1740,10 +1767,10 @@ def versao_de(texto, padrao):
     return m[1] if m else "0"
 
 
-def comparar():
+def comparar(mostrar=False):
     with open(BASE + "/server.py", encoding="utf-8") as f:
         atual = versao_de(f.read(), r'^VERSAO = "([0-9.]+)"')
-    repo, dados = baixar_painel()
+    repo, dados = baixar_painel(mostrar)
     topo = dados[:4000].decode("utf-8", "replace")
     nova = versao_de(topo, r"^# MV OS ([0-9]+(?:\.[0-9]+)*) ")
     partes = lambda v: [int(x) for x in v.split(".")]
@@ -1752,9 +1779,11 @@ def comparar():
 
 
 def atualizar_painel():
-    info, dados = comparar()
+    progresso(0, "Falando com o GitHub")
+    info, dados = comparar(True)
     if not info["tem"]:
         falha("Você já está na versão mais nova.")
+    progresso(28, "Conferindo o arquivo")
     os.makedirs(SPECS, exist_ok=True)
     arq = SPECS + "/instalador-novo.sh"
     with open(arq, "wb") as f:
@@ -2248,7 +2277,7 @@ pre{background:rgb(var(--f)/0.4);border-radius:12px;padding:14px;max-height:56dv
  .arq{grid-template-columns:38px 28px minmax(0,1fr) 76px}.arq .d{display:none}
  .item{flex-wrap:wrap}.item>.nome{flex:1 1 150px}
 }
-@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
 
 /* fundo com foto: vidro fosco de verdade nos blocos da tela inicial */
 [data-fundo=papel] .vidro{-webkit-backdrop-filter:blur(calc(4px + var(--vidro)*26px));backdrop-filter:blur(calc(4px + var(--vidro)*26px));background-color:rgb(var(--f)/.28)}
@@ -2288,6 +2317,36 @@ select{font:inherit;color:inherit;background:var(--solido);border:1px solid rgb(
 .grafico svg{width:100%;height:130px;overflow:visible;margin-top:10px}
 .grafico .linha b{font-weight:500}
 @media(max-width:780px){.fotos{grid-template-columns:repeat(3,1fr);gap:3px}.fotos button{border-radius:4px}.busca{max-width:none;flex:1 1 100%;order:9}#envios{bottom:90px}}
+
+/* efeitos */
+.porcento{font-size:2rem;font-weight:350;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.barra.viva{height:12px;margin:10px 0 12px}.barra.viva i{transition:none;position:relative;overflow:hidden}
+#secoes a,.botao,.arq,.setas button{transition:background-color .18s,border-color .18s,transform .12s}
+.carta{transition:transform .22s cubic-bezier(.2,.8,.3,1)}
+@keyframes subir{from{opacity:0;transform:translateY(16px)}}
+@keyframes surgir{from{opacity:0}}
+@keyframes abrir{from{opacity:0;transform:scale(.95) translateY(12px)}}
+@keyframes avisar{from{opacity:0;transform:translate(-50%,20px)}}
+@keyframes brilho{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+@keyframes mare{from{transform:translate3d(-2%,-1%,0) scale(1.06)}to{transform:translate3d(2%,2%,0) scale(1.12)}}
+@keyframes pulsar{50%{box-shadow:0 0 0 5px rgb(141 240 176/.18)}}
+#conteudo.entra>*{animation:surgir .28s ease-out both}
+.troca>*{animation:surgir .25s ease-out both}
+dialog[open],dialog[open]::backdrop,#envios{animation:surgir .18s ease-out}
+:is([data-efeitos=normal],[data-efeitos=completo]) #conteudo.entra>*,:is([data-efeitos=normal],[data-efeitos=completo]) .troca>*{animation:subir .4s cubic-bezier(.2,.8,.3,1) both}
+:is([data-efeitos=normal],[data-efeitos=completo]) #conteudo.entra>:nth-child(2){animation-delay:.05s}
+:is([data-efeitos=normal],[data-efeitos=completo]) #conteudo.entra>:nth-child(n+3){animation-delay:.1s}
+:is([data-efeitos=normal],[data-efeitos=completo]) dialog[open]{animation:abrir .26s cubic-bezier(.2,.9,.3,1.1)}
+:is([data-efeitos=normal],[data-efeitos=completo]) #aviso{animation:avisar .3s cubic-bezier(.2,.9,.3,1.1)}
+:is([data-efeitos=normal],[data-efeitos=completo]) .botao:active:not(:disabled),:is([data-efeitos=normal],[data-efeitos=completo]) .icone:active{transform:scale(.96)}
+:is([data-efeitos=normal],[data-efeitos=completo]) .barra.viva i::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,#fff9,transparent);animation:brilho 1.6s linear infinite}
+@media(hover:hover){:is([data-efeitos=normal],[data-efeitos=completo]) .carta:hover{transform:translateY(-4px)}}
+[data-efeitos=completo] body::before{inset:-6%;animation:mare 26s ease-in-out infinite alternate;will-change:transform}
+[data-efeitos=completo] .ponto.ok{animation:pulsar 2.8s ease-in-out infinite}
+:is([data-efeitos=leve],[data-efeitos=desligado]) :is(.vidro,#menu,#login .vidro){-webkit-backdrop-filter:none!important;backdrop-filter:none!important;box-shadow:inset 0 1px 0 rgb(var(--t)/.2)}
+:is([data-efeitos=leve],[data-efeitos=desligado])[data-fundo=papel] .vidro{background-color:color-mix(in srgb,var(--solido) 84%,transparent)}
+[data-efeitos=leve] .app a:hover .icone,[data-efeitos=leve] .app button:hover .icone{transform:none}
+[data-efeitos=desligado] *,[data-efeitos=desligado] *::before,[data-efeitos=desligado] *::after,[data-efeitos=desligado] ::backdrop{animation:none!important;transition:none!important}
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/app.js" <<'FIM_MVOS_ARQUIVO'
 "use strict";
@@ -2358,13 +2417,27 @@ function montarMenu(){$("secoes").replaceChildren(...SECOES.filter(s=>!membro()|
 const rota=()=>{const[k,...r]=location.hash.slice(1).split("/");return[SECOES.some(s=>s[0]===k)&&!(membro()&&SO_DONO.includes(k))?k:"inicio",r.map(x=>{try{return decodeURIComponent(x)}catch{return x}}).join("/")]};
 const irPara=p=>location.hash="arquivos"+(p?"/"+p.split("/").map(encodeURIComponent).join("/"):"");
 async function mostrar(){
- if($("painel").hidden)return;const[k,r]=rota();vista=k;editando=false;chaves={};
+ if($("painel").hidden)return;const[k,r]=rota();vista=k;editando=false;chaves={};chegando=true;
  document.querySelectorAll("#secoes a").forEach(a=>a.dataset.k===k?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"));
  titulo();
  await tentar(()=>({inicio:verInicio,arquivos:()=>verArquivos(r),apps:verApps,fotos:verFotos,monitor:verMonitor,ajustes:verAjustes})[k]())}
 window.onhashchange=mostrar;
 try{const v=JSON.parse(mem.ler("visual"));if(v)aplicar(v)}catch{}
-const pagina=(...f)=>$("conteudo").replaceChildren(...f.flat().filter(Boolean));
+let chegando=false;
+const pagina=(...f)=>{const c=$("conteudo");c.replaceChildren(...f.flat().filter(Boolean));if(!chegando)return;chegando=false;
+ c.classList.remove("entra");if(nivel==="desligado")return;void c.offsetWidth;c.classList.add("entra");clearTimeout(pagina.t);pagina.t=setTimeout(()=>c.classList.remove("entra"),750);medir()};
+/* efeitos: escolha guardada em cada aparelho. No automatico, mede a fluidez a cada troca de tela */
+const NIVEIS={auto:"Automáticos",desligado:"Desligados",leve:"Leves",normal:"Normais",completo:"Completos"};
+let efeitos=mem.ler("efeitos"),nivel="normal",lentas=0;
+if(!NIVEIS[efeitos])efeitos="auto";
+const calmo=matchMedia("(prefers-reduced-motion:reduce)");
+function aplicarEfeitos(){let n=efeitos;
+ if(n==="auto"){const[v,q]=(mem.ler("ritmo")||"").split("|");n=calmo.matches?"desligado":v==="leve"&&Date.now()-q<7*864e5?"leve":"normal"}
+ nivel=document.documentElement.dataset.efeitos=n}
+aplicarEfeitos();calmo.onchange=aplicarEfeitos;
+function medir(){if(efeitos!=="auto"||nivel!=="normal")return;let ant=0,q=[];const passo=t=>{if(document.hidden)return;if(ant)q.push(t-ant);ant=t;if(q.length<28&&q.reduce((a,b)=>a+b,0)<1500)return requestAnimationFrame(passo);
+ // descarta os primeiros quadros, que incluem a montagem da tela
+ const r=q.slice(3),ruins=r.filter(x=>x>30).length/(r.length||1);lentas=ruins>.35?lentas+1:0;if(lentas>=2){mem.por("ritmo","leve|"+Date.now());aplicarEfeitos()}};requestAnimationFrame(passo)}
 let chaves={};
 // So redesenha quando muda, pra nao perder o foco do teclado
 function redesenhar(id,dados,f){const c=JSON.stringify(dados);if(!$(id)||chaves[id]===c)return;chaves[id]=c;$(id).replaceChildren(...[f()].flat().filter(Boolean))}
@@ -2601,7 +2674,7 @@ async function verAjustes(){
  if(membro()&&!["visual","sistema"].includes(aba))aba="visual";
  const c=el("div",{id:"aba"});
  pagina(el("div.topo",{},el("h1",{},"Ajustes")),el("div.abas",{role:"tablist"},ABAS.filter(a=>!membro()||["visual","sistema"].includes(a[0])).map(([k,n])=>el("button.botao",{role:"tab","aria-selected":aba===k,onclick:()=>{aba=k;tentar(verAjustes)}},n))),c);
- const f=await({visual:abaVisual,contas:abaContas,backup:abaBackup,rede:abaRede,sistema:abaSistema})[aba]();
+ c.className=nivel==="desligado"?"":"troca";const f=await({visual:abaVisual,contas:abaContas,backup:abaBackup,rede:abaRede,sistema:abaSistema})[aba]();
  if($("aba")===c){chaves={};c.replaceChildren(...f.flat(2).filter(Boolean));if(aba==="sistema"&&!membro())pintarAtual()}}
 const grupo=(atual,ops,ao)=>el("div.temas",{},ops.map(([k,n,cor])=>el("button.botao",{"aria-pressed":atual===k,onclick:()=>ao(k)},cor&&el("i",{style:{background:cor}}),n)));
 const opcao=(n,...f)=>el("div.opcao",{},el("span",{},n),...f);
@@ -2620,6 +2693,8 @@ function abaVisual(){
   V.fundo==="papel"&&opcao(V.modo==="claro"?"Clarear a foto":"Escurecer a foto",regua("escurecer",90)),
   opcao("Cor de destaque",el("div",{},cor(V.destaque,"Cor de destaque",x=>por({destaque:x})))),
   opcao("Força do vidro",regua("vidro",100)),opcao("Cantos arredondados",regua("cantos",32)),
+  opcao("Efeitos neste aparelho",el("div",{style:{display:"grid",gap:"8px"}},grupo(efeitos,Object.entries(NIVEIS),k=>{efeitos=k;mem.por("efeitos",k);if(k==="auto"){mem.por("ritmo",null);lentas=0}aplicarEfeitos();chegando=true;verAjustes()}),
+   el("small",{},{auto:`Mede a fluidez e se adapta sozinho. Agora está em: ${NIVEIS[nivel].toLowerCase()}.`,desligado:"Sem animação e sem desfoque. É o mais rápido.",leve:"Só transições simples, sem desfoque. Bom pra notebook mais fraco.",normal:"Animações nas telas, janelas e botões.",completo:"Tudo, com o fundo em movimento. Gasta mais bateria."}[efeitos]))),
   opcao("Tamanho dos ícones",grupo(V.icones,[["p","Pequeno"],["m","Médio"],["g","Grande"]],k=>por({icones:k}))),
   opcao("Letra",grupo(V.fonte,[["padrao","Padrão"],["redonda","Redonda"],["serifa","Serifa"],["mono","Código"]],k=>por({fonte:k}))),
   opcao("Menu",grupo(V.menu,[["lado","Do lado"],["baixo","Embaixo"]],k=>por({menu:k}))),
@@ -2666,7 +2741,7 @@ function abaSistema(){
   el("h2",{},"Sessão"),el("button.botao",{onclick:async()=>{await tentar(()=>api("sair",{}));telaLogin()}},"Sair do painel"),el("p.sub",{style:{marginTop:"28px"}},`MV OS ${E.versao} em ${E.host}`)]}
 let atualizando=false;
 function pintarAtual(){const u=E.atualizacao;redesenhar("atual",[u,atualizando,E.versao],()=>{
- if(atualizando)return[el("p",{},"Atualizando o painel…"),el("p.sub",{},"Leva cerca de um minuto. A página recarrega sozinha. O Minecraft e os apps continuam ligados.")];
+ if(atualizando)return[el("div.linha",{style:{alignItems:"baseline"}},el("b",{id:"upEtapa",role:"status"},"Começando"),el("span.porcento",{id:"upPct"},"0%")),el("div.barra.viva",{role:"progressbar","aria-label":"Progresso da atualização","aria-valuemin":0,"aria-valuemax":100,id:"upBarra"},el("i",{id:"upCheio"})),el("p.sub",{},"Pode deixar aberto que a página recarrega sozinha. O Minecraft e os apps continuam ligados.")];
  if(u.visto&&!u.repo&&!u.erro)return[el("p",{},"Falta dizer de qual GitHub vêm as atualizações."),el("p.sub",{},"Isso é feito uma vez só, no terminal do servidor, com a opção --repo do instalador.")];
  return[el("div",{},el("b",{},u.tem?`Versão ${u.nova} disponível`:u.erro?"Não deu pra procurar":!u.visto?"Procurando…":"Você está na versão mais nova"),el("small",{},`Instalada: ${E.versao}${u.repo?" · "+u.repo:""}`)),
   u.erro&&el("p.erro",{},u.erro),u.tem&&u.notas.length>0&&el("ul",{style:{paddingLeft:"20px"}},u.notas.map(n=>el("li",{},n))),
@@ -2674,9 +2749,19 @@ function pintarAtual(){const u=E.atualizacao;redesenhar("atual",[u,atualizando,E
   el("label.check",{},el("input",{type:"checkbox",checked:u.auto,onchange:async e=>{const r=await tentar(()=>api("atualizar",{acao:"auto",ligado:e.target.checked}),e.target.checked?"O painel vai se atualizar sozinho.":"Atualização automática desligada.");if(r)E.atualizacao=r}}),"Atualizar sozinho quando sair versão nova")].filter(Boolean)})}
 async function atualizarPainel(){
  if(fila.some(t=>t.st==="indo"||t.st==="espera"))return avisar("Espera os envios terminarem antes de atualizar.");
- const antes=E.versao;if(!await tentar(()=>api("atualizar",{acao:"instalar"})))return;atualizando=true;pintarAtual();
- for(let i=0;i<120;i++){await new Promise(r=>setTimeout(r,3000));try{const r=await fetch("/api/estado",{headers:{"X-Liquid":sessao||""}});if(r.status===401)return location.reload();if((await r.json()).versao!==antes)return location.reload()}catch{}}
- atualizando=false;pintarAtual();avisar("A atualização não terminou, então a versão antiga continua funcionando.")}
+ const antes=E.versao;let real=0,mostra=0,erro="",fim=false;atualizando=true;pintarAtual();
+ // a barra anda ate a etapa real e avanca devagar enquanto espera a proxima
+ const TETOS=[0,25,28,32,50,60,78,88,99],desenhar=()=>{const teto=TETOS.find(t=>t>real)??100;mostra=real>mostra?Math.min(real,mostra+Math.max(.6,(real-mostra)*.12)):Math.min(teto-1,mostra+.03);
+  if($("upPct")){const p=Math.floor(mostra);$("upPct").textContent=p+"%";$("upCheio").style.width=mostra+"%";$("upBarra").setAttribute("aria-valuenow",p)}};
+ const anda=setInterval(desenhar,50),dizer=t=>{if($("upEtapa")&&$("upEtapa").textContent!==t)$("upEtapa").textContent=t};
+ const pedir=async r=>{const x=await fetch("/api/"+r,{headers:{"X-Liquid":sessao||""}});if(!x.ok)throw 0;return x.json()};
+ const base=(await pedir("progresso").catch(()=>({}))).quando;let comecou=false;
+ api("atualizar",{acao:"instalar"}).then(()=>comecou=true,e=>{if(!comecou&&real<78)erro=e.message});
+ for(let i=0;i<450&&!erro&&!fim;i++){await new Promise(r=>setTimeout(r,800));
+  try{const p=await pedir("progresso");if(p.quando&&p.quando!==base){if(p.erro)erro=p.erro;else{real=Math.max(real,p.pct);dizer(p.etapa)}}
+   if(real>=100||i>60&&i%5===0)fim=(await pedir("estado")).versao!==antes}catch{if(real>=60)dizer("Reiniciando o painel")}}
+ if(fim){real=100;dizer("Pronto");for(let i=0;i<60&&mostra<100;i++)await new Promise(r=>setTimeout(r,50));mem.por("atualizou","1");await new Promise(r=>setTimeout(r,500));clearInterval(anda);return location.reload()}
+ clearInterval(anda);atualizando=false;await atualizar().catch(()=>{});pintarAtual();avisar(erro||"A atualização não terminou, então a versão antiga continua funcionando.")}
 
 /* ciclo */
 function pintar(){if(!E||$("painel").hidden)return;$("maquina").textContent=`${E.conta||E.host} · versão ${E.versao}`;pintarTarefa();if(vista==="inicio"&&$("hora"))pintarInicio();if(vista==="apps"&&$("loja"))pintarApps();if(vista==="ajustes"&&$("atual"))pintarAtual();
@@ -2684,7 +2769,7 @@ function pintar(){if(!E||$("painel").hidden)return;$("maquina").textContent=`${E
 function chegou(e){const troca=!E||E.conta!==e.conta;E=e;if(troca)montarMenu();const v=JSON.stringify(e.visual),mexendo=document.activeElement?.type==="range";if(!mexendo&&(v!==JSON.stringify(V)||e.papel.split("&")[0]!==papelUrl.split("&")[0]))aplicar(e.visual,e.papel)}
 async function atualizar(){chegou(await api("estado"));pintar()}
 function telaLogin(){clearInterval(relogio);sessao=null;mem.por("sessao",null);if(caixa.open)fechar();$("painel").hidden=true;$("login").hidden=false;E=null;($("usuario").value?$("senha"):$("usuario")).focus()}
-async function comecar(){chegou(await api("estado"));$("login").hidden=true;$("painel").hidden=false;await mostrar();let falhou=0;clearInterval(relogio);
+async function comecar(){chegou(await api("estado"));$("login").hidden=true;$("painel").hidden=false;await mostrar();if(mem.ler("atualizou")){mem.por("atualizou",null);avisar("MV OS atualizado pra versão "+E.versao+".")}let falhou=0;clearInterval(relogio);
  relogio=setInterval(()=>{if(document.hidden||atualizando||!(["inicio","apps","ajustes"].includes(vista)||E?.tarefa))return;atualizar().then(()=>falhou=0,()=>{if(++falhou===3&&!$("painel").hidden)avisar("Sem conexão com o servidor. Tentando de novo…")})},3000)}
 if(!V.nome)V={nome:"MV OS"};
 $("fLogin").onsubmit=async ev=>{ev.preventDefault();$("erroLogin").textContent="";
@@ -2864,7 +2949,9 @@ FIM
 [ -f "$DADOS/config.json" ] || criar_senha
 systemctl daemon-reload
 systemctl enable liquidos >/dev/null 2>&1
+prog 78 "Reiniciando o painel"
 systemctl restart liquidos
+prog 88 "Conferindo se está tudo funcionando"
 responde() {
   for _ in $(seq 15); do
     sleep 1
@@ -2882,6 +2969,8 @@ if ! responde; then
   exit 1
 fi
 rm -rf "$PASTA.antigo"
+FIM_OK=sim
+prog 100 "Pronto"
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
   echo "O firewall esta ligado. Libera o painel com: sudo ufw allow $PORTA/tcp"
 fi

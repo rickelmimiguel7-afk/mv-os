@@ -186,7 +186,16 @@ def tamanhos():
     print(json.dumps(saida))
 
 
-def baixar_painel():
+def progresso(pct, etapa, erro=""):
+    """O painel le esse arquivo pra mostrar a barra da atualizacao."""
+    tmp = "/run/mvos-atualizacao.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"pct": pct, "etapa": etapa, "erro": erro, "quando": time.time()}, f, ensure_ascii=False)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, "/run/mvos-atualizacao.json")
+
+
+def baixar_painel(mostrar=False):
     """Baixa o instalador do repositorio que o dono definiu no terminal. O painel nao consegue trocar esse endereco."""
     try:
         with open("/etc/liquidos-repo") as f:
@@ -198,7 +207,11 @@ def baixar_painel():
     url = f"https://raw.githubusercontent.com/{repo}/HEAD/instalar-mv-os.sh?t={int(time.time())}"
     try:
         with urllib.request.urlopen(url, timeout=30) as r:
-            dados = r.read(5_000_001)
+            total, dados = int(r.headers.get("Content-Length") or 0), b""
+            while len(dados) <= 5_000_000 and (b := r.read(16384)):
+                dados += b
+                if mostrar and total:
+                    progresso(min(25, int(25 * len(dados) / total)), "Baixando a versão nova")
     except urllib.error.HTTPError as e:
         falha("Não achei o instalar-mv-os.sh no GitHub. O repositório é público?" if e.code == 404 else f"O GitHub respondeu com erro {e.code}.")
     except OSError:
@@ -214,10 +227,10 @@ def versao_de(texto, padrao):
     return m[1] if m else "0"
 
 
-def comparar():
+def comparar(mostrar=False):
     with open(BASE + "/server.py", encoding="utf-8") as f:
         atual = versao_de(f.read(), r'^VERSAO = "([0-9.]+)"')
-    repo, dados = baixar_painel()
+    repo, dados = baixar_painel(mostrar)
     topo = dados[:4000].decode("utf-8", "replace")
     nova = versao_de(topo, r"^# MV OS ([0-9]+(?:\.[0-9]+)*) ")
     partes = lambda v: [int(x) for x in v.split(".")]
@@ -226,9 +239,11 @@ def comparar():
 
 
 def atualizar_painel():
-    info, dados = comparar()
+    progresso(0, "Falando com o GitHub")
+    info, dados = comparar(True)
     if not info["tem"]:
         falha("Você já está na versão mais nova.")
+    progresso(28, "Conferindo o arquivo")
     os.makedirs(SPECS, exist_ok=True)
     arq = SPECS + "/instalador-novo.sh"
     with open(arq, "wb") as f:
