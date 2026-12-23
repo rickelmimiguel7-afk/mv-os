@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import janela
 
-VERSAO = "1.6.0"
+VERSAO = "1.6.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")

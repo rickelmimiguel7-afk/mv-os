@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
-# MV OS 1.6.0 - painel para Ubuntu Server
-# Novidade: Decoração muito mais detalhada: são 78 desenhos novos espalhados pelos 14 temas
-# Novidade: Cada tema ganhou uma ilustração na tela inicial, bichinhos e objetos em cima dos blocos e um cenário completo no fim da página
-# Novidade: Flocos de neve de verdade, confete, pétalas, balões e folhas com desenho próprio, e mais coisas passando pela tela
-# Novidade: No Natal: árvore enfeitada, boneco de neve, rena, casinha com fumaça, aurora no céu e galho de pinheiro nas luzinhas
-# Novidade: Toca em qualquer enfeite pra soltar confete, e em Ajustes dá pra escolher entre Caprichado e Discreto
+# MV OS 1.6.1 - painel para Ubuntu Server
+# Novidade: A neve do Natal agora assenta direito nos painéis: acompanha os cantos redondos, afina nas pontas e escorre um pouco na borda
+# Novidade: Os blocos de Processador, Memória, Disco e Rede também ganharam neve
 #
 #   Instalar:      sudo bash instalar-mv-os.sh
 #   Atualizar pela rede:  sudo bash instalar-mv-os.sh --repo SEU-USUARIO/mv-os
@@ -82,11 +79,8 @@ mkdir -p "$PASTA"
 install -d -o liquidos -g liquidos -m 700 "$DADOS"
 install -d -o liquidos -g liquidos -m 755 "$RAIZ"
 cat > "$PASTA/novidades.txt" <<'FIM_MVOS_ARQUIVO'
-Decoração muito mais detalhada: são 78 desenhos novos espalhados pelos 14 temas
-Cada tema ganhou uma ilustração na tela inicial, bichinhos e objetos em cima dos blocos e um cenário completo no fim da página
-Flocos de neve de verdade, confete, pétalas, balões e folhas com desenho próprio, e mais coisas passando pela tela
-No Natal: árvore enfeitada, boneco de neve, rena, casinha com fumaça, aurora no céu e galho de pinheiro nas luzinhas
-Toca em qualquer enfeite pra soltar confete, e em Ajustes dá pra escolher entre Caprichado e Discreto
+A neve do Natal agora assenta direito nos painéis: acompanha os cantos redondos, afina nas pontas e escorre um pouco na borda
+Os blocos de Processador, Memória, Disco e Rede também ganharam neve
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/server.py" <<'FIM_MVOS_ARQUIVO'
 #!/usr/bin/env python3
@@ -98,7 +92,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import janela
 
-VERSAO = "1.6.0"
+VERSAO = "1.6.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
@@ -2979,13 +2973,10 @@ button,a,label,input,select{touch-action:manipulation;-webkit-tap-highlight-colo
  #varal{top:var(--topo)}#cena{bottom:calc(58px + var(--pe))}}
 /* neve juntando em cima dos blocos */
 [data-epoca] :is(.quadro,.pe,.heroi){position:relative}
-[data-epoca=natal] .quadro::after{content:"";position:absolute;left:14px;right:14px;top:-8px;height:14px;pointer-events:none;background:radial-gradient(ellipse 27px 9px at 50% 9px,#fff 96%,transparent) 0 0/44px 14px repeat-x,radial-gradient(ellipse 20px 8px at 50% 8px,#e9f1fa 96%,transparent) 21px 0/61px 14px repeat-x;-webkit-mask:linear-gradient(90deg,transparent,#000 26px calc(100% - 26px),transparent);mask:linear-gradient(90deg,transparent,#000 26px calc(100% - 26px),transparent)}
-[data-modo=claro][data-epoca=natal] .quadro::after{filter:drop-shadow(0 1px 1px #0003)}
-/* as luzes trocam por um relogio so (data-pisca), bem mais leve do que animar cada uma */
+[data-modo=claro]/* as luzes trocam por um relogio so (data-pisca), bem mais leve do que animar cada uma */
 [data-pisca="0"] .lampada.g0,[data-pisca="1"] .lampada.g1,[data-pisca="2"] .lampada.g2{opacity:.4}
 [data-pisca="0"] .brilho.g0,[data-pisca="1"] .brilho.g1,[data-pisca="2"] .brilho.g2{opacity:.05}
 @media(hover:hover){.pende:hover .mexe{transform:rotate(12deg)}.mexe{transition:transform .25s}}
-.quadros .quadro::after{display:none}
 [data-epoca] #menu{padding-top:24px}
 @media(min-width:1000px){.heroi{flex-wrap:nowrap}.heroi>:first-child{flex:1 1 0;min-width:0}.saud{width:max-content;max-width:calc(100vw - 350px)}[data-enf=muito] .saud{max-width:calc(100vw - 740px)}}
 
@@ -3004,9 +2995,6 @@ button,a,label,input,select{touch-action:manipulation;-webkit-tap-highlight-colo
 [data-epoca] .barra i{background-image:repeating-linear-gradient(-45deg,#fff0 0 7px,rgb(255 255 255/.38) 7px 14px)}
 [data-epoca=natal] .barra i{background:repeating-linear-gradient(-45deg,#e02f3c 0 8px,#fff 8px 16px)}
 [data-epoca=orgulho] .barra i{background:linear-gradient(90deg,#e8453c,#f58a2c,#f7d23e,#3fae5a,#3b7be0,#9250c8)}
-[data-epoca=natal] .app .icone{position:relative}[data-epoca=natal] .app .icone::after{content:"";position:absolute;inset:-5px 5px auto;height:11px;background:radial-gradient(ellipse 13px 6px at 50% 6px,#fff 95%,transparent) 0 0/21px 11px repeat-x;border-radius:8px}
-[data-epoca=natal] #menu{border-top:0}[data-epoca=natal] #menu::before{content:"";position:absolute;left:20px;right:20px;top:-6px;height:12px;pointer-events:none;background:radial-gradient(ellipse 25px 8px at 50% 8px,#fff 96%,transparent) 0 0/40px 12px repeat-x;-webkit-mask:linear-gradient(90deg,transparent,#000 24px calc(100% - 24px),transparent);mask:linear-gradient(90deg,transparent,#000 24px calc(100% - 24px),transparent)}
-@media(max-width:780px){[data-epoca=natal] #menu::before{display:none}}
 /* pecas que se mexem */
 .chama,.flutua,.balanca,.asas,.tremula,.fumaca,.roda,.ponteiro{transform-box:fill-box}
 :is([data-efeitos=normal],[data-efeitos=completo]) .chama{transform-origin:50% 100%;animation:chama .9s steps(6) infinite alternate}
@@ -3024,6 +3012,11 @@ button,a,label,input,select{touch-action:manipulation;-webkit-tap-highlight-colo
 @keyframes fumaca{0%{opacity:0;transform:none}20%{opacity:1}100%{opacity:0;transform:translate(8px,-26px) scale(2.200)}}@keyframes girar{to{transform:rotate(360deg)}}
 /* o cenario grande fica parado, fora as luzes: redesenhar ele inteiro pesa. O modo Completo mexe tudo */
 [data-efeitos=normal] #cena *,[data-efeitos=normal] #varal .flutua{animation:none!important}#cena .fumaca{opacity:.8}
+/* neve desenhada por cima da borda do bloco (nevar, no app.js) */
+.neve{position:absolute;left:-1px;top:-1px;width:auto!important;height:30px!important;max-width:none;overflow:visible;pointer-events:none;z-index:2}
+[data-epoca=natal] :is(.medidor,.app .icone){position:relative;overflow:visible}
+[data-epoca=natal] .medidor>.faisca{border-radius:0 0 var(--raio) var(--raio);overflow:hidden}
+[data-epoca=natal] .medidores{row-gap:22px}
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/enfeites.js" <<'FIM_MVOS_ARQUIVO'
 /* desenhos dos temas de epoca. Cada peca: [largura, altura, desenho], com o pe no ponto 0,0 */
@@ -3265,8 +3258,23 @@ function enfeitar(){
  if(muito){const h=Math.max(innerHeight,500);document.body.append(svg("",`0 0 ${w} ${h}`,EN.astros(epoca,w,h),`id="astros" width="${w}" height="${h}"`))}
  const[cw,ch,cd]=EN.chao(epoca,w);document.body.append(svg("",`0 0 ${cw} ${ch}`,cd,'id="cena"'),v);
  if(e.chapeu)document.querySelector(".marca").append(svg("chapeu","0 0 24 20",CHAPEUS[e.chapeu]));ceu.trocar(e)}
+/* neve acumulada: acompanha a borda de cima e os cantos redondos do bloco, afina nas pontas e escorre um pouco */
+function neve(w,raio,alto,sem){
+ const R=Math.min(raio,w/2),A=Math.PI*.36,arco=R*A,total=w-2*R+2*arco,ru=(x,f)=>Math.sin(x*f+sem)+.6*Math.sin(x*f*2.300+sem*1.700)+.35*Math.sin(x*f*4.100+sem*.600),cima=[],baixo=[],n=Math.max(14,Math.round(total/5));
+ for(let i=0;i<=n;i++){const q=i/n*total,ponta=Math.min(1,Math.min(q,total-q)/Math.min(26,total*.3)),e=Math.sin(ponta*Math.PI/2);let x,y,nx=0,ny=-1;
+  if(q<arco){const a=A-q/R;nx=-Math.sin(a);ny=-Math.cos(a);x=R+R*nx;y=R+R*ny}else if(q>total-arco){const a=A-(total-q)/R;nx=Math.sin(a);ny=-Math.cos(a);x=w-R+R*nx;y=R+R*ny}else{x=R+q-arco;y=0}
+  const h=e*alto*(.72+.17*ru(q,2.600/alto*.32)),b=e*alto*(.42+.5*Math.pow(Math.max(0,ru(q,3.400/alto*.38)/1.950),2.200));
+  cima.push([x+nx*h,y+ny*h]);baixo.push([x-nx*b,y-ny*b])}
+ const curva=(l,ini)=>l.reduce((d,p,i)=>{if(!i)return ini+p.map(v=>v.toFixed(1)).join(" ");const a=l[i-1];return d+`Q${a[0].toFixed(1)} ${a[1].toFixed(1)} ${((a[0]+p[0])/2).toFixed(1)} ${((a[1]+p[1])/2).toFixed(1)}`},"");
+ const f=curva(cima,"M")+curva(baixo.slice().reverse(),"L")+"Z",luz=curva(cima.slice(3,-3).map(([x,y])=>[x,y+alto*.28]),"M");
+ return`<path d="${f}" fill="#000" opacity=".22" transform="translate(0 ${(alto*.16).toFixed(1)})"/><path d="${f}" fill="#c3d6ea"/><path d="${f}" fill="#fff" transform="translate(0 ${(-alto*.14).toFixed(1)})"/><path d="${luz}" fill="none" stroke="#e6eff8" stroke-width="${(alto*.1).toFixed(1)}" stroke-linecap="round"/>`}
+function nevar(){
+ const on=epoca==="natal";document.querySelectorAll(".quadro,.medidor,#menu,.app .icone").forEach((b,i)=>{
+  const w=on&&!b.closest(".quadros")&&!(b.id==="menu"&&innerWidth<781)?b.offsetWidth:0,mini=b.classList.contains("icone"),raio=w?parseFloat(getComputedStyle(b).borderTopLeftRadius)||0:0,k=w?w+"|"+raio:"";
+  if((b.dataset.neve||"")===k)return;b.dataset.neve=k;b.querySelector(":scope>.neve")?.remove();if(!w)return;
+  const q=svg("neve",`0 0 ${w} 30`,neve(w,raio,mini?6.500:10,i*1.900+w%7));q.setAttribute("width",w);q.setAttribute("height",30);b.append(q)})}
 /* o que fica em cima dos blocos e o desenho grande da tela inicial. Roda a cada pintura e so mexe quando muda */
-function vestirBlocos(){
+function vestirBlocos(){nevar();
  const muito=epoca&&V.enfeites!=="pouco",larg=innerWidth>780,k=muito?epoca+larg:"";
  const por=(alvo,cls,f)=>{if(!alvo||(alvo.dataset.enf||"")===k)return;alvo.dataset.enf=k;alvo.querySelector(":scope>."+cls)?.remove();if(!k)return;const[w,h,d]=f(),q=svg(cls,`0 0 ${w} ${h}`,d);q.style.aspectRatio=w+"/"+h;q.onclick=e=>festejar(e.clientX,e.clientY);alvo.append(q)};
  document.querySelectorAll("#casa>.quadro").forEach((b,i)=>por(b,"emcima",()=>EN.topo(epoca,i)));
@@ -3896,7 +3904,7 @@ setInterval(vigiar,4000);document.addEventListener("visibilitychange",vigiar);
 function pintarPe(){const u=membro()?E.cota.usado:E.disco.usado,t=membro()?E.cota.limite:E.disco.total;
  if(!$("peNome"))$("maquina").replaceChildren(el("div.pe",{},el("div.linha",{},el("span",{},"Espaço"),el("span",{id:"pePct"})),el("div.barra",{},el("i",{id:"peBarra"})),el("small",{id:"peLivre"})),el("p",{id:"peNome"}));
  const p=t?100*u/t:0;$("pePct").textContent=t?Math.round(p)+"%":"";$("peBarra").style.width=Math.min(100,p)+"%";$("peBarra").parentNode.hidden=!t;$("peLivre").textContent=t?tam(Math.max(0,t-u))+" livres":tam(u)+" usados";$("peNome").textContent=`${E.conta||E.host} · versão ${E.versao}`}
-function pintar(){if(!E||$("painel").hidden)return;pintarPe();pintarTarefa();if(vista==="inicio"&&$("casa"))pintarInicio();if(vista==="apps"&&$("loja"))pintarApps();if(vista==="ajustes"&&$("atual"))pintarAtual();
+function pintar(){if(!E||$("painel").hidden)return;pintarPe();pintarTarefa();if(vista==="inicio"&&$("casa"))pintarInicio();if(vista==="apps"&&$("loja"))pintarApps();if(vista==="ajustes"&&$("atual"))pintarAtual();vestirBlocos();
  if(membro())return;const a=document.querySelector("#secoes [data-k=ajustes]");a.classList.toggle("novo",E.atualizacao.tem);$("mais")?.classList.toggle("novo",E.atualizacao.tem);E.atualizacao.tem?a.setAttribute("aria-label","Ajustes, tem atualização"):a.removeAttribute("aria-label")}
 function chegou(e){const troca=!E||E.conta!==e.conta;E=e;if(troca)montarMenu();const v=JSON.stringify(e.visual),mexendo=document.activeElement?.type==="range";if(!mexendo&&(v!==JSON.stringify(V)||e.papel.split("&")[0]!==papelUrl.split("&")[0]))aplicar(e.visual,e.papel)}
 async function atualizar(){chegou(await api("estado"));pintar()}

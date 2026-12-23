@@ -437,13 +437,10 @@ button,a,label,input,select{touch-action:manipulation;-webkit-tap-highlight-colo
  #varal{top:var(--topo)}#cena{bottom:calc(58px + var(--pe))}}
 /* neve juntando em cima dos blocos */
 [data-epoca] :is(.quadro,.pe,.heroi){position:relative}
-[data-epoca=natal] .quadro::after{content:"";position:absolute;left:14px;right:14px;top:-8px;height:14px;pointer-events:none;background:radial-gradient(ellipse 27px 9px at 50% 9px,#fff 96%,transparent) 0 0/44px 14px repeat-x,radial-gradient(ellipse 20px 8px at 50% 8px,#e9f1fa 96%,transparent) 21px 0/61px 14px repeat-x;-webkit-mask:linear-gradient(90deg,transparent,#000 26px calc(100% - 26px),transparent);mask:linear-gradient(90deg,transparent,#000 26px calc(100% - 26px),transparent)}
-[data-modo=claro][data-epoca=natal] .quadro::after{filter:drop-shadow(0 1px 1px #0003)}
-/* as luzes trocam por um relogio so (data-pisca), bem mais leve do que animar cada uma */
+[data-modo=claro]/* as luzes trocam por um relogio so (data-pisca), bem mais leve do que animar cada uma */
 [data-pisca="0"] .lampada.g0,[data-pisca="1"] .lampada.g1,[data-pisca="2"] .lampada.g2{opacity:.4}
 [data-pisca="0"] .brilho.g0,[data-pisca="1"] .brilho.g1,[data-pisca="2"] .brilho.g2{opacity:.05}
 @media(hover:hover){.pende:hover .mexe{transform:rotate(12deg)}.mexe{transition:transform .25s}}
-.quadros .quadro::after{display:none}
 [data-epoca] #menu{padding-top:24px}
 @media(min-width:1000px){.heroi{flex-wrap:nowrap}.heroi>:first-child{flex:1 1 0;min-width:0}.saud{width:max-content;max-width:calc(100vw - 350px)}[data-enf=muito] .saud{max-width:calc(100vw - 740px)}}
 
@@ -462,9 +459,6 @@ button,a,label,input,select{touch-action:manipulation;-webkit-tap-highlight-colo
 [data-epoca] .barra i{background-image:repeating-linear-gradient(-45deg,#fff0 0 7px,rgb(255 255 255/.38) 7px 14px)}
 [data-epoca=natal] .barra i{background:repeating-linear-gradient(-45deg,#e02f3c 0 8px,#fff 8px 16px)}
 [data-epoca=orgulho] .barra i{background:linear-gradient(90deg,#e8453c,#f58a2c,#f7d23e,#3fae5a,#3b7be0,#9250c8)}
-[data-epoca=natal] .app .icone{position:relative}[data-epoca=natal] .app .icone::after{content:"";position:absolute;inset:-5px 5px auto;height:11px;background:radial-gradient(ellipse 13px 6px at 50% 6px,#fff 95%,transparent) 0 0/21px 11px repeat-x;border-radius:8px}
-[data-epoca=natal] #menu{border-top:0}[data-epoca=natal] #menu::before{content:"";position:absolute;left:20px;right:20px;top:-6px;height:12px;pointer-events:none;background:radial-gradient(ellipse 25px 8px at 50% 8px,#fff 96%,transparent) 0 0/40px 12px repeat-x;-webkit-mask:linear-gradient(90deg,transparent,#000 24px calc(100% - 24px),transparent);mask:linear-gradient(90deg,transparent,#000 24px calc(100% - 24px),transparent)}
-@media(max-width:780px){[data-epoca=natal] #menu::before{display:none}}
 /* pecas que se mexem */
 .chama,.flutua,.balanca,.asas,.tremula,.fumaca,.roda,.ponteiro{transform-box:fill-box}
 :is([data-efeitos=normal],[data-efeitos=completo]) .chama{transform-origin:50% 100%;animation:chama .9s steps(6) infinite alternate}
@@ -482,3 +476,8 @@ button,a,label,input,select{touch-action:manipulation;-webkit-tap-highlight-colo
 @keyframes fumaca{0%{opacity:0;transform:none}20%{opacity:1}100%{opacity:0;transform:translate(8px,-26px) scale(2.200)}}@keyframes girar{to{transform:rotate(360deg)}}
 /* o cenario grande fica parado, fora as luzes: redesenhar ele inteiro pesa. O modo Completo mexe tudo */
 [data-efeitos=normal] #cena *,[data-efeitos=normal] #varal .flutua{animation:none!important}#cena .fumaca{opacity:.8}
+/* neve desenhada por cima da borda do bloco (nevar, no app.js) */
+.neve{position:absolute;left:-1px;top:-1px;width:auto!important;height:30px!important;max-width:none;overflow:visible;pointer-events:none;z-index:2}
+[data-epoca=natal] :is(.medidor,.app .icone){position:relative;overflow:visible}
+[data-epoca=natal] .medidor>.faisca{border-radius:0 0 var(--raio) var(--raio);overflow:hidden}
+[data-epoca=natal] .medidores{row-gap:22px}

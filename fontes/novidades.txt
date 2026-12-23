@@ -1,5 +1,2 @@
-Decoração muito mais detalhada: são 78 desenhos novos espalhados pelos 14 temas
-Cada tema ganhou uma ilustração na tela inicial, bichinhos e objetos em cima dos blocos e um cenário completo no fim da página
-Flocos de neve de verdade, confete, pétalas, balões e folhas com desenho próprio, e mais coisas passando pela tela
-No Natal: árvore enfeitada, boneco de neve, rena, casinha com fumaça, aurora no céu e galho de pinheiro nas luzinhas
-Toca em qualquer enfeite pra soltar confete, e em Ajustes dá pra escolher entre Caprichado e Discreto
+A neve do Natal agora assenta direito nos painéis: acompanha os cantos redondos, afina nas pontas e escorre um pouco na borda
+Os blocos de Processador, Memória, Disco e Rede também ganharam neve

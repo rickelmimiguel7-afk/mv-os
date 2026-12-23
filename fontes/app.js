@@ -85,8 +85,23 @@ function enfeitar(){
  if(muito){const h=Math.max(innerHeight,500);document.body.append(svg("",`0 0 ${w} ${h}`,EN.astros(epoca,w,h),`id="astros" width="${w}" height="${h}"`))}
  const[cw,ch,cd]=EN.chao(epoca,w);document.body.append(svg("",`0 0 ${cw} ${ch}`,cd,'id="cena"'),v);
  if(e.chapeu)document.querySelector(".marca").append(svg("chapeu","0 0 24 20",CHAPEUS[e.chapeu]));ceu.trocar(e)}
+/* neve acumulada: acompanha a borda de cima e os cantos redondos do bloco, afina nas pontas e escorre um pouco */
+function neve(w,raio,alto,sem){
+ const R=Math.min(raio,w/2),A=Math.PI*.36,arco=R*A,total=w-2*R+2*arco,ru=(x,f)=>Math.sin(x*f+sem)+.6*Math.sin(x*f*2.300+sem*1.700)+.35*Math.sin(x*f*4.100+sem*.600),cima=[],baixo=[],n=Math.max(14,Math.round(total/5));
+ for(let i=0;i<=n;i++){const q=i/n*total,ponta=Math.min(1,Math.min(q,total-q)/Math.min(26,total*.3)),e=Math.sin(ponta*Math.PI/2);let x,y,nx=0,ny=-1;
+  if(q<arco){const a=A-q/R;nx=-Math.sin(a);ny=-Math.cos(a);x=R+R*nx;y=R+R*ny}else if(q>total-arco){const a=A-(total-q)/R;nx=Math.sin(a);ny=-Math.cos(a);x=w-R+R*nx;y=R+R*ny}else{x=R+q-arco;y=0}
+  const h=e*alto*(.72+.17*ru(q,2.600/alto*.32)),b=e*alto*(.42+.5*Math.pow(Math.max(0,ru(q,3.400/alto*.38)/1.950),2.200));
+  cima.push([x+nx*h,y+ny*h]);baixo.push([x-nx*b,y-ny*b])}
+ const curva=(l,ini)=>l.reduce((d,p,i)=>{if(!i)return ini+p.map(v=>v.toFixed(1)).join(" ");const a=l[i-1];return d+`Q${a[0].toFixed(1)} ${a[1].toFixed(1)} ${((a[0]+p[0])/2).toFixed(1)} ${((a[1]+p[1])/2).toFixed(1)}`},"");
+ const f=curva(cima,"M")+curva(baixo.slice().reverse(),"L")+"Z",luz=curva(cima.slice(3,-3).map(([x,y])=>[x,y+alto*.28]),"M");
+ return`<path d="${f}" fill="#000" opacity=".22" transform="translate(0 ${(alto*.16).toFixed(1)})"/><path d="${f}" fill="#c3d6ea"/><path d="${f}" fill="#fff" transform="translate(0 ${(-alto*.14).toFixed(1)})"/><path d="${luz}" fill="none" stroke="#e6eff8" stroke-width="${(alto*.1).toFixed(1)}" stroke-linecap="round"/>`}
+function nevar(){
+ const on=epoca==="natal";document.querySelectorAll(".quadro,.medidor,#menu,.app .icone").forEach((b,i)=>{
+  const w=on&&!b.closest(".quadros")&&!(b.id==="menu"&&innerWidth<781)?b.offsetWidth:0,mini=b.classList.contains("icone"),raio=w?parseFloat(getComputedStyle(b).borderTopLeftRadius)||0:0,k=w?w+"|"+raio:"";
+  if((b.dataset.neve||"")===k)return;b.dataset.neve=k;b.querySelector(":scope>.neve")?.remove();if(!w)return;
+  const q=svg("neve",`0 0 ${w} 30`,neve(w,raio,mini?6.500:10,i*1.900+w%7));q.setAttribute("width",w);q.setAttribute("height",30);b.append(q)})}
 /* o que fica em cima dos blocos e o desenho grande da tela inicial. Roda a cada pintura e so mexe quando muda */
-function vestirBlocos(){
+function vestirBlocos(){nevar();
  const muito=epoca&&V.enfeites!=="pouco",larg=innerWidth>780,k=muito?epoca+larg:"";
  const por=(alvo,cls,f)=>{if(!alvo||(alvo.dataset.enf||"")===k)return;alvo.dataset.enf=k;alvo.querySelector(":scope>."+cls)?.remove();if(!k)return;const[w,h,d]=f(),q=svg(cls,`0 0 ${w} ${h}`,d);q.style.aspectRatio=w+"/"+h;q.onclick=e=>festejar(e.clientX,e.clientY);alvo.append(q)};
  document.querySelectorAll("#casa>.quadro").forEach((b,i)=>por(b,"emcima",()=>EN.topo(epoca,i)));
@@ -716,7 +731,7 @@ setInterval(vigiar,4000);document.addEventListener("visibilitychange",vigiar);
 function pintarPe(){const u=membro()?E.cota.usado:E.disco.usado,t=membro()?E.cota.limite:E.disco.total;
  if(!$("peNome"))$("maquina").replaceChildren(el("div.pe",{},el("div.linha",{},el("span",{},"Espaço"),el("span",{id:"pePct"})),el("div.barra",{},el("i",{id:"peBarra"})),el("small",{id:"peLivre"})),el("p",{id:"peNome"}));
  const p=t?100*u/t:0;$("pePct").textContent=t?Math.round(p)+"%":"";$("peBarra").style.width=Math.min(100,p)+"%";$("peBarra").parentNode.hidden=!t;$("peLivre").textContent=t?tam(Math.max(0,t-u))+" livres":tam(u)+" usados";$("peNome").textContent=`${E.conta||E.host} · versão ${E.versao}`}
-function pintar(){if(!E||$("painel").hidden)return;pintarPe();pintarTarefa();if(vista==="inicio"&&$("casa"))pintarInicio();if(vista==="apps"&&$("loja"))pintarApps();if(vista==="ajustes"&&$("atual"))pintarAtual();
+function pintar(){if(!E||$("painel").hidden)return;pintarPe();pintarTarefa();if(vista==="inicio"&&$("casa"))pintarInicio();if(vista==="apps"&&$("loja"))pintarApps();if(vista==="ajustes"&&$("atual"))pintarAtual();vestirBlocos();
  if(membro())return;const a=document.querySelector("#secoes [data-k=ajustes]");a.classList.toggle("novo",E.atualizacao.tem);$("mais")?.classList.toggle("novo",E.atualizacao.tem);E.atualizacao.tem?a.setAttribute("aria-label","Ajustes, tem atualização"):a.removeAttribute("aria-label")}
 function chegou(e){const troca=!E||E.conta!==e.conta;E=e;if(troca)montarMenu();const v=JSON.stringify(e.visual),mexendo=document.activeElement?.type==="range";if(!mexendo&&(v!==JSON.stringify(V)||e.papel.split("&")[0]!==papelUrl.split("&")[0]))aplicar(e.visual,e.papel)}
 async function atualizar(){chegou(await api("estado"));pintar()}
