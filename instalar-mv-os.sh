@@ -3534,8 +3534,8 @@ input[type=datetime-local],input[type=time]{color-scheme:inherit;min-height:44px
  .comsom #aviso,[data-menu=baixo].comsom #aviso{bottom:calc(196px + var(--pe))}.comsom .fab{bottom:calc(190px + var(--pe))!important}
  .pecas{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.notas{columns:1}.notas.mini{grid-template-columns:1fr}#prova{top:calc(8px + var(--topo))}#prova .acoes{width:100%}#prova .acoes>*{flex:1 1 auto}.achados small{max-width:110px}}
 .rapida .busca{order:0!important}
-.provando:not(.navegando) #painel{padding-top:104px!important}.provando:not([data-menu=baixo]) #menu{top:104px!important;height:calc(100dvh - 120px)!important}
-@media(max-width:780px){.provando:not(.navegando) #painel{padding-top:calc(172px + var(--topo))!important}.provando #menu{top:auto!important;height:auto!important}}
+@media(min-width:781px){.provando:not(.navegando) #painel{padding-top:104px!important}.provando:not([data-menu=baixo]) #menu{top:104px!important;height:calc(100dvh - 120px)!important}}
+@media(max-width:780px){.provando:not(.navegando) #painel{padding-top:calc(172px + var(--topo))!important}}
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/enfeites.js" <<'FIM_MVOS_ARQUIVO'
 /* desenhos dos temas de epoca. Cada peca: [largura, altura, desenho], com o pe no ponto 0,0 */
