@@ -32,6 +32,7 @@
 <div id="painel" hidden>
   <nav id="menu" class="vidro" aria-label="Seções">
     <div class="marca"><svg viewBox="0 0 26 26" fill="none" aria-hidden="true"><circle cx="13" cy="13" r="12" stroke="currentColor" stroke-width="1.6"/><path d="M5 17.500V9l4 5.500L13 9v8.500M14.500 9l3.300 8.500L21 9" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round"/></svg><b id="marca">MV OS</b></div>
+    <button id="lupa" type="button"></button>
     <div id="secoes"></div>
     <div id="abertos"></div>
     <p id="maquina"></p>
@@ -41,6 +42,8 @@
 </div>
 <div id="envios" class="solido" hidden></div>
 <dialog id="caixa"></dialog>
+<section id="tocador" class="solido" aria-label="Tocador de música" hidden></section>
+<div id="prova" class="solido" role="status" hidden></div>
 <div id="faixa" class="solido" role="status" hidden></div>
 <div id="aviso" role="status" hidden></div>
 <input type="file" id="escolher" multiple hidden>
@@ -49,6 +52,7 @@
 <input type="file" id="escolherPapel" accept="image/*" hidden>
 <input type="file" id="escolherAvatar" accept="image/*" hidden>
 <script src="enfeites.js"></script>
+<script src="extras.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

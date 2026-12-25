@@ -1,3 +1,7 @@
-Todos os temas de época refeitos, cheios de detalhe: cada um tem cenário, céu, varal e moldura dos blocos só dele
-Carnaval virou sambódromo, com penas, serpentina e passistas. Orgulho virou parada, com arco-íris na tela toda
-Mais de 40 desenhos novos, e a tela de entrada combina com cada tema
+Troque os desenhos dos temas pelos seus em Ajustes > Desenhos, testando antes de salvar
+Notas, listas e lembretes, com um bloco na tela inicial
+Músicas do servidor tocando no painel, sem parar quando você troca de tela
+Busca rápida com Ctrl + K: acha apps, telas, ajustes e arquivos
+Rotinas: o servidor reinicia apps e faz limpeza sozinho, na hora que você marcar
+Botão pra voltar pra versão anterior se uma atualização der problema
+Relatório de problema pronto pra copiar e colar numa conversa

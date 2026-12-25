@@ -222,6 +222,31 @@ def baixar_painel(mostrar=False):
     return repo, dados
 
 
+VOLTAR = r"""
+A=/opt/liquidos; V=$A.anterior; S=$A.saindo
+responde() { for _ in $(seq 20); do sleep 1; /usr/bin/python3 -c "import urllib.request as u; u.build_opener(u.ProxyHandler({})).open('http://127.0.0.1:8090/', timeout=3)" 2>/dev/null && return 0; done; return 1; }
+[ -f "$V/server.py" ] || exit 1
+rm -rf "$S"; mv "$A" "$S" || exit 1
+mv "$V" "$A" || { mv "$S" "$A"; exit 1; }
+systemctl restart liquidos
+if responde; then mv "$S" "$V"; else mv "$A" "$V"; mv "$S" "$A"; systemctl restart liquidos; fi
+"""
+
+
+def voltar_versao():
+    """Troca a versao atual pela anterior. Se a anterior nao ligar, desfaz sozinho."""
+    if not os.path.isfile(BASE + ".anterior/server.py"):
+        falha("Não tem versão anterior guardada.")
+    r = subprocess.run(["/usr/bin/systemd-run", "--on-active=2", "--unit=liquidos-voltar", "--collect", "/bin/bash", "-c", VOLTAR], capture_output=True, text=True)
+    if r.returncode:
+        falha("Não deu pra voltar: " + r.stderr.strip()[-200:])
+
+
+def registro_painel():
+    r = subprocess.run(["/usr/bin/journalctl", "-u", "liquidos", "-n", "60", "--no-pager", "-o", "short-iso"], capture_output=True, text=True)
+    print(r.stdout[-8000:])
+
+
 def versao_de(texto, padrao):
     m = re.search(padrao, texto, re.M)
     return m[1] if m else "0"
@@ -494,7 +519,7 @@ def main():
     if app and not ID.fullmatch(app):
         falha("App inválido.")
     simples = {"backup-ver": backup_ver, "backup-config": backup_config, "backup-iniciar": backup_iniciar, "backup-rodar": backup_rodar,
-               "rede-ligar": rede_ligar, "rede-desligar": rede_desligar}
+               "voltar-versao": voltar_versao, "registro-painel": registro_painel, "rede-ligar": rede_ligar, "rede-desligar": rede_desligar}
     if acao in simples:
         simples[acao]()
     elif acao == "energia" and app in ("reiniciar", "desligar"):
