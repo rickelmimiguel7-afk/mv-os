@@ -11,6 +11,7 @@ cat <<'TOPO'
 #
 #   Instalar:      sudo bash instalar-mv-os.sh
 #   Atualizar pela rede:  sudo bash instalar-mv-os.sh --repo SEU-USUARIO/mv-os
+#   Experimentar sem mexer no seu:  bash instalar-mv-os.sh --testar
 #   Trocar senha:  sudo bash instalar-mv-os.sh --senha
 #   Remover:       sudo bash instalar-mv-os.sh --remover
 set -euo pipefail
@@ -18,7 +19,12 @@ PASTA=/opt/liquidos
 DADOS=/var/lib/liquidos
 PORTA=8090
 RAIZ=/srv/liquidos
-[ "$(id -u)" = 0 ] || { echo "Roda com sudo: sudo bash $0"; exit 1; }
+TESTE=""
+if [ "${1:-}" = "--testar" ]; then  # copia separada, sem sudo, com pastas e senha proprias
+  TESTE=sim; T="$HOME/mvos-teste"; PASTA="$T/painel"; PORTA=8091
+  command -v python3 >/dev/null || { echo "Falta o python3."; exit 1; }
+fi
+[ -n "$TESTE" ] || [ "$(id -u)" = 0 ] || { echo "Roda com sudo: sudo bash $0"; exit 1; }
 
 if [ "${1:-}" = "--remover" ]; then
   systemctl disable --now liquidos 2>/dev/null || true
@@ -27,7 +33,7 @@ if [ "${1:-}" = "--remover" ]; then
   fi
   [ ! -x "$PASTA/ajudante.py" ] || "$PASTA/ajudante.py" rede-desligar >/dev/null 2>&1 || true
   rm -f /etc/liquidos-repo /etc/systemd/system/liquidos.service /etc/sudoers.d/liquidos
-  rm -rf "$PASTA" "$DADOS" /var/lib/liquidos-apps /var/lib/mvos
+  rm -rf "$PASTA" "$DADOS" /var/lib/liquidos-apps /var/lib/mvos "$PASTA.anterior"
   systemctl daemon-reload
   userdel liquidos 2>/dev/null || true
   echo "MV OS removido. O Minecraft e o Nextcloud continuam como estavam."
@@ -51,6 +57,7 @@ if [ "${1:-}" = "--repo" ]; then
   printf '%s\n' "$REPO" > /etc/liquidos-repo; chmod 644 /etc/liquidos-repo
   echo "As atualizacoes vao vir de github.com/$REPO"
 fi
+if [ -z "$TESTE" ]; then
 export DEBIAN_FRONTEND=noninteractive
 
 # Conta pro painel em que ponto a atualizacao esta
@@ -84,11 +91,28 @@ prog 60 "Instalando os arquivos novos"
 mkdir -p "$PASTA"
 install -d -o liquidos -g liquidos -m 700 "$DADOS"
 install -d -o liquidos -g liquidos -m 755 "$RAIZ"
+fi
+mkdir -p "$PASTA"
 TOPO
-for f in novidades.txt server.py janela.py ajudante.py catalogo.json index.html estilo.css enfeites.js app.js icone.b64; do
+for f in novidades.txt server.py janela.py ajudante.py catalogo.json index.html estilo.css enfeites.js extras.js app.js icone.b64; do
   echo "cat > \"\$PASTA/$f\" <<'FIM_MVOS_ARQUIVO'"; cat $f; echo FIM_MVOS_ARQUIVO
 done
 cat <<'BASE'
+if [ -n "$TESTE" ]; then
+  export LIQUID_TESTE=1 LIQUID_DADOS="$T/dados" LIQUID_ARQUIVOS="$T/arquivos" LIQUID_PORTA=$PORTA
+  mkdir -p "$LIQUID_DADOS"; chmod 700 "$T" "$LIQUID_DADOS"
+  python3 "$PASTA/server.py" & P=$!
+  trap 'kill $P 2>/dev/null; echo; echo "Teste desligado. Pra apagar tudo dele: rm -rf ~/mvos-teste"' EXIT
+  trap 'exit 0' INT TERM
+  sleep 3
+  kill -0 $P 2>/dev/null || { echo "O teste nao ligou."; exit 1; }
+  echo; echo "Teste do MV OS ligado. O seu painel normal continua funcionando na porta 8090."
+  for ip in $(tailscale ip -4 2>/dev/null | head -n1) $(hostname -I); do case $ip in 100.*|192.168.*|10.*) echo "  Abre: http://$ip:$PORTA";; esac; done
+  echo "  Senha do teste: $(cat "$LIQUID_DADOS/senha-de-teste.txt")"
+  echo "Pra desligar, aperta Ctrl + C."
+  wait $P
+  exit 0
+fi
 chown -R root:root "$PASTA"; chmod 755 "$PASTA"; chmod 644 "$PASTA"/*; chmod 755 "$PASTA/ajudante.py"
 
 # O painel so consegue pedir coisas de root por este ajudante, que confere cada pedido
@@ -140,7 +164,9 @@ if ! responde; then
   fi
   exit 1
 fi
-rm -rf "$PASTA.antigo"
+# guarda a versao anterior, pra dar pra voltar pelo painel
+v() { sed -n 's/^VERSAO = "\(.*\)"/\1/p' "$1/server.py" 2>/dev/null; }
+if [ -d "$PASTA.antigo" ] && [ "$(v "$PASTA.antigo")" != "$(v "$PASTA")" ]; then rm -rf "$PASTA.anterior"; mv "$PASTA.antigo" "$PASTA.anterior"; else rm -rf "$PASTA.antigo"; fi
 FIM_OK=sim
 prog 100 "Pronto"
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then

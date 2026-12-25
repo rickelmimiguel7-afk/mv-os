@@ -14,6 +14,7 @@ Depois abre `http://IP-DO-SERVIDOR:8090`. As próximas versões aparecem em **Aj
 | O que fazer | Comando |
 |---|---|
 | Trocar a senha | `sudo bash instalar-mv-os.sh --senha` |
+| Experimentar uma versão sem mexer no seu painel | `bash instalar-mv-os.sh --testar` |
 | Remover | `sudo bash instalar-mv-os.sh --remover` |
 
 ## Lançar uma versão nova
@@ -23,3 +24,5 @@ Depois abre `http://IP-DO-SERVIDOR:8090`. As próximas versões aparecem em **Aj
 3. Roda `bash fontes/montar.sh` e envia tudo, incluindo o `instalar-mv-os.sh` gerado.
 
 O painel só se atualiza quando o número da versão aumenta.
+
+O passo a passo pra mexer no código está no [GUIA.md](GUIA.md).

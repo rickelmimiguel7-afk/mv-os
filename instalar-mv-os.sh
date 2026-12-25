@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# MV OS 1.8.0 - painel para Ubuntu Server
-# Novidade: Todos os temas de época refeitos, cheios de detalhe: cada um tem cenário, céu, varal e moldura dos blocos só dele
-# Novidade: Carnaval virou sambódromo, com penas, serpentina e passistas. Orgulho virou parada, com arco-íris na tela toda
-# Novidade: Mais de 40 desenhos novos, e a tela de entrada combina com cada tema
+# MV OS 2.0.0 - painel para Ubuntu Server
+# Novidade: Troque os desenhos dos temas pelos seus em Ajustes > Desenhos, testando antes de salvar
+# Novidade: Notas, listas e lembretes, com um bloco na tela inicial
+# Novidade: Músicas do servidor tocando no painel, sem parar quando você troca de tela
+# Novidade: Busca rápida com Ctrl + K: acha apps, telas, ajustes e arquivos
+# Novidade: Rotinas: o servidor reinicia apps e faz limpeza sozinho, na hora que você marcar
+# Novidade: Botão pra voltar pra versão anterior se uma atualização der problema
+# Novidade: Relatório de problema pronto pra copiar e colar numa conversa
 #
 #   Instalar:      sudo bash instalar-mv-os.sh
 #   Atualizar pela rede:  sudo bash instalar-mv-os.sh --repo SEU-USUARIO/mv-os
+#   Experimentar sem mexer no seu:  bash instalar-mv-os.sh --testar
 #   Trocar senha:  sudo bash instalar-mv-os.sh --senha
 #   Remover:       sudo bash instalar-mv-os.sh --remover
 set -euo pipefail
@@ -13,7 +18,12 @@ PASTA=/opt/liquidos
 DADOS=/var/lib/liquidos
 PORTA=8090
 RAIZ=/srv/liquidos
-[ "$(id -u)" = 0 ] || { echo "Roda com sudo: sudo bash $0"; exit 1; }
+TESTE=""
+if [ "${1:-}" = "--testar" ]; then  # copia separada, sem sudo, com pastas e senha proprias
+  TESTE=sim; T="$HOME/mvos-teste"; PASTA="$T/painel"; PORTA=8091
+  command -v python3 >/dev/null || { echo "Falta o python3."; exit 1; }
+fi
+[ -n "$TESTE" ] || [ "$(id -u)" = 0 ] || { echo "Roda com sudo: sudo bash $0"; exit 1; }
 
 if [ "${1:-}" = "--remover" ]; then
   systemctl disable --now liquidos 2>/dev/null || true
@@ -22,7 +32,7 @@ if [ "${1:-}" = "--remover" ]; then
   fi
   [ ! -x "$PASTA/ajudante.py" ] || "$PASTA/ajudante.py" rede-desligar >/dev/null 2>&1 || true
   rm -f /etc/liquidos-repo /etc/systemd/system/liquidos.service /etc/sudoers.d/liquidos
-  rm -rf "$PASTA" "$DADOS" /var/lib/liquidos-apps /var/lib/mvos
+  rm -rf "$PASTA" "$DADOS" /var/lib/liquidos-apps /var/lib/mvos "$PASTA.anterior"
   systemctl daemon-reload
   userdel liquidos 2>/dev/null || true
   echo "MV OS removido. O Minecraft e o Nextcloud continuam como estavam."
@@ -46,6 +56,7 @@ if [ "${1:-}" = "--repo" ]; then
   printf '%s\n' "$REPO" > /etc/liquidos-repo; chmod 644 /etc/liquidos-repo
   echo "As atualizacoes vao vir de github.com/$REPO"
 fi
+if [ -z "$TESTE" ]; then
 export DEBIAN_FRONTEND=noninteractive
 
 # Conta pro painel em que ponto a atualizacao esta
@@ -79,10 +90,16 @@ prog 60 "Instalando os arquivos novos"
 mkdir -p "$PASTA"
 install -d -o liquidos -g liquidos -m 700 "$DADOS"
 install -d -o liquidos -g liquidos -m 755 "$RAIZ"
+fi
+mkdir -p "$PASTA"
 cat > "$PASTA/novidades.txt" <<'FIM_MVOS_ARQUIVO'
-Todos os temas de época refeitos, cheios de detalhe: cada um tem cenário, céu, varal e moldura dos blocos só dele
-Carnaval virou sambódromo, com penas, serpentina e passistas. Orgulho virou parada, com arco-íris na tela toda
-Mais de 40 desenhos novos, e a tela de entrada combina com cada tema
+Troque os desenhos dos temas pelos seus em Ajustes > Desenhos, testando antes de salvar
+Notas, listas e lembretes, com um bloco na tela inicial
+Músicas do servidor tocando no painel, sem parar quando você troca de tela
+Busca rápida com Ctrl + K: acha apps, telas, ajustes e arquivos
+Rotinas: o servidor reinicia apps e faz limpeza sozinho, na hora que você marcar
+Botão pra voltar pra versão anterior se uma atualização der problema
+Relatório de problema pronto pra copiar e colar numa conversa
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/server.py" <<'FIM_MVOS_ARQUIVO'
 #!/usr/bin/env python3
@@ -94,13 +111,18 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import janela
 
-VERSAO = "1.8.0"
+VERSAO = "2.0.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
 SESSOES = os.path.join(DADOS, "sessoes2.json")  # {chave: [validade, conta]}
 PORTA = int(os.environ.get("LIQUID_PORTA", "8090"))
 DURACAO = 30 * 24 * 3600  # renovada a cada dia de uso, entao so vence num aparelho parado
+TESTE = os.environ.get("LIQUID_TESTE") == "1"  # copia separada pra experimentar uma versao: nao mexe no servidor
+PECAS = os.path.join(DADOS, "pecas")  # desenhos dos temas trocados pelo dono
+mimetypes.add_type("audio/ogg", ".opus")
+mimetypes.add_type("audio/flac", ".flac")
+mimetypes.add_type("audio/mp4", ".m4a")
 trava = threading.Lock()
 sessoes, falhas = {}, {}
 
@@ -115,7 +137,7 @@ AJUDANTE = ["sudo", "-n", BASE + "/ajudante.py"]
 CHAVE = secrets.token_bytes(32)  # trocada pela chave salva quando o painel liga
 COR = re.compile(r"#[0-9a-f]{6}")
 VISUAL = {"nome": "MV OS", "modo": "escuro", "fundo": "mare", "cores": ["#0e5d66", "#7d3b30", "#0a3a50"], "destaque": "#ffd3a0", "vidro": 50, "escurecer": 30,
-          "cantos": 22, "icones": "m", "menu": "lado", "fonte": "padrao", "relogio": "grande", "saudacao": "", "frase": "auto", "apelido": "", "epoca": "auto", "enfeites": "muito", "blocos": ["relogio", "sistema", "apps", "servicos", "recentes", "espaco", "fotos", "backup"], "painel": 2, "ordem": [], "ocultos": []}
+          "cantos": 22, "icones": "m", "menu": "lado", "fonte": "padrao", "relogio": "grande", "saudacao": "", "frase": "auto", "apelido": "", "epoca": "auto", "enfeites": "muito", "blocos": ["relogio", "sistema", "notas", "apps", "servicos", "recentes", "espaco", "fotos", "backup"], "painel": 2, "ordem": [], "ocultos": []}
 OPCOES = {"modo": ("escuro", "claro"), "fundo": ("mare", "brasa", "mata", "noite", "cores", "papel"), "icones": ("p", "m", "g"), "menu": ("lado", "baixo"),
           "fonte": ("padrao", "redonda", "serifa", "mono"), "relogio": ("grande", "pequeno"), "frase": ("auto", "minha"),
           "enfeites": ("muito", "pouco"), "epoca": ("auto", "desligado", "natal", "anonovo", "carnaval", "pascoa", "maes", "namorados", "junina", "orgulho", "pais", "independencia", "criancas", "bruxas", "consciencia", "verao")}
@@ -247,6 +269,10 @@ def porta_aberta(porta):
 
 
 def ajudante(*args, entrada=None, tempo=150):
+    if TESTE:
+        if args[0] == "lista":
+            return "[]"
+        raise Erro("Essa é a versão de teste, então ela não mexe no servidor de verdade.")
     try:
         r = subprocess.run([*AJUDANTE, *args], input=entrada, capture_output=True, text=True, timeout=tempo)
     except (OSError, subprocess.TimeoutExpired):
@@ -454,6 +480,11 @@ def visual():
     if salvo and salvo.get("painel") != 2:  # quem veio da 1.1 ganha os blocos novos da tela inicial
         v["blocos"] = [*v["blocos"], "recentes", "espaco", "fotos", "backup"]
         v["painel"] = 2
+    if salvo and not salvo.get("v2"):  # quem veio da 1.x ganha o bloco de notas uma vez so
+        b = [x for x in v["blocos"] if x != "notas"]
+        i = b.index("sistema") + 1 if "sistema" in b else min(1, len(b))
+        v["blocos"] = [*b[:i], "notas", *b[i:]]
+    v["v2"] = True
     return v
 
 
@@ -470,8 +501,8 @@ def validar_visual(d):
             v[k] = x
         elif k in ("vidro", "escurecer", "cantos") and isinstance(x, int) and 0 <= x <= {"vidro": 100, "escurecer": 90, "cantos": 32}[k]:
             v[k] = x
-        elif k == "painel" and x == 2:
-            v[k] = 2
+        elif k in ("painel", "v2"):
+            pass
         elif k == "blocos" and isinstance(x, list) and len(set(map(str, x))) == len(x) and set(map(str, x)) <= set(VISUAL["blocos"]):
             v[k] = x
         elif k in ("ordem", "ocultos") and isinstance(x, list) and len(x) <= 100 and all(re.fullmatch(r"[A-Za-z0-9-]{1,45}", str(i)) for i in x):
@@ -732,6 +763,19 @@ def fotos():
                     continue
     l.sort(reverse=True)
     return {"total": len(l), "itens": [ficha(c) for _, c in l[:3000]]}
+
+
+def musicas():
+    l = []
+    for d, _, ns in andar():
+        for n in ns:
+            if EXT.get(n.rsplit(".", 1)[-1].lower()) == "Músicas":
+                try:
+                    l.append(ficha(os.path.join(d, n)))
+                except (OSError, UnicodeEncodeError):
+                    continue
+    l.sort(key=lambda i: simples(i["p"]))
+    return {"total": len(l), "itens": l[:3000]}
 
 
 inicios = {}  # cache curto da tela inicial de cada conta
@@ -1062,7 +1106,7 @@ def estado_membro():
     return {"versao": VERSAO, "host": socket.gethostname(), "conta": m["nome"], "visual": visual(), "tarefa": tarefas.lista.get(usuario()),
             "papel": f"/papel?v={int(os.path.getmtime(papel()))}&b={bilhete('//papel')}" if os.path.exists(papel()) else "",
             "avatar": link_avatar(), "cota": {"usado": usado, "limite": lim}, "links": cfg.get("apps", []), "apps": [a for a in apps.ver() if a["estado"] == "running"],
-            "novidades": NOVIDADES, "servicos": [], "jobs": {}, "avisos": []}
+            "novidades": NOVIDADES, "servicos": [], "jobs": {}, "avisos": [], "notas": resumo_notas(), "pecas": ler_pecas(), "pecaB": bilhete("//peca")}
 
 
 def estado():
@@ -1081,14 +1125,271 @@ def estado_dono():
         "rede": {"baixa": medidor.baixa, "sobe": medidor.sobe}, "ligado": float(ler("/proc/uptime", "0").split()[0]),
         "servicos": [{"id": k, "nome": s["nome"], "ok": porta_aberta(s["porta"]), "reinicia": s["reinicia"]} for k, s in SERVICOS.items()],
         "novidades": NOVIDADES, "nucleos": os.cpu_count(), "conta": "", "tarefa": tarefas.lista.get(""), "links": ler_config().get("apps", []), "apps": apps.ver(), "docker": apps.erro, "jobs": apps.jobs,
-        "atualizacao": atualizacao.ver(), "visual": visual(), "avatar": link_avatar(),
+        "atualizacao": atualizacao.ver(), "visual": visual(), "avatar": link_avatar(), "notas": resumo_notas(), "pecas": ler_pecas(), "pecaB": bilhete("//peca"), "anterior": versao_anterior(), "teste": TESTE,
         "papel": f"/papel?v={int(os.path.getmtime(papel()))}&b={bilhete('//papel')}" if os.path.exists(papel()) else "",
     }
 
 
+# ---------- notas e lembretes ----------
+def arq_notas(uid=None):
+    uid = usuario() if uid is None else uid
+    return os.path.join(DADOS, "notas" + ("-" + uid if uid else "") + ".json")
+
+
+def ler_notas():
+    try:
+        with open(arq_notas(), encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return []
+
+
+def salvar_notas(l):
+    tmp = arq_notas() + ".tmp"
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+        json.dump(l, f, ensure_ascii=False)
+    os.replace(tmp, arq_notas())
+
+
+def ordem_notas(l):
+    return sorted(l, key=lambda n: (not n["fixa"], -n["quando"]))
+
+
+def resumo_notas():
+    """O que aparece na tela inicial: as primeiras notas e os lembretes que ja venceram."""
+    try:
+        l = ordem_notas(ler_notas())
+    except ValueError:
+        return {"notas": [], "lembretes": [], "total": 0}
+    agora = time.time()
+    return {"total": len(l), "lembretes": [{"id": n["id"], "t": n["titulo"] or n["texto"][:60] or "Lembrete"} for n in l if n["lembrete"] and n["lembrete"] <= agora][:10],
+            "notas": [{**n, "texto": n["texto"][:160], "itens": n["itens"][:5], "feitos": sum(i["f"] for i in n["itens"]), "n": len(n["itens"])} for n in l[:4]]}
+
+
+def mudar_nota(d):
+    acao = d.get("acao")
+    with trava:
+        l = ler_notas()
+        n = next((x for x in l if x["id"] == d.get("id")), None)
+        if acao != "salvar" and not n:
+            raise Erro("Essa nota não existe mais.", 404)
+        if acao == "apagar":
+            l.remove(n)
+        elif acao == "marcar":
+            i = d.get("i")
+            if not isinstance(i, int) or not 0 <= i < len(n["itens"]) or n["itens"][i]["t"] != d.get("t"):
+                raise Erro("Essa lista mudou em outro lugar. Abre a nota de novo.", 409)
+            n["itens"][i]["f"] = bool(d.get("f"))
+            n["v"] += 1
+        elif acao == "avisado":
+            n["lembrete"] = 0
+            n["v"] += 1
+        elif acao == "salvar":
+            if d.get("id") and (not n or n["v"] != d.get("v")):
+                raise Erro("Essa nota mudou em outro aparelho. Copia seu texto, fecha e abre de novo.", 409)
+            itens, lemb = d.get("itens") or [], d.get("lembrete") or 0
+            if not isinstance(itens, list) or len(itens) > 200 or not all(isinstance(i, dict) for i in itens) or type(lemb) is not int or not 0 <= lemb < 1 << 36:
+                raise Erro("Essa nota não é válida.")
+            novo = {"titulo": str(d.get("titulo", "")).strip()[:120], "texto": str(d.get("texto", ""))[:20000], "itens": [{"t": str(i.get("t", ""))[:300], "f": bool(i.get("f"))} for i in itens if str(i.get("t", "")).strip()],
+                    "lista": bool(d.get("lista")), "cor": d["cor"] if COR.fullmatch(str(d.get("cor", ""))) else "", "fixa": bool(d.get("fixa")), "lembrete": lemb, "quando": int(time.time())}
+            if not (novo["titulo"] or novo["texto"].strip() or novo["itens"]):
+                raise Erro("Escreve alguma coisa na nota.")
+            if n:
+                n.update(novo, v=n["v"] + 1)
+            elif len(l) >= 500:
+                raise Erro("O limite é de 500 notas. Apaga alguma antes.")
+            else:
+                l.append({"id": secrets.token_hex(6), "v": 1, **novo})
+        else:
+            raise Erro("Ação desconhecida.")
+        salvar_notas(l)
+    return {"notas": ordem_notas(l)}
+
+
+# ---------- desenhos dos temas ----------
+def ler_pecas():
+    try:
+        with open(PECAS + ".json", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def salvar_pecas(p):
+    with open(PECAS + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(p, f)
+    os.replace(PECAS + ".tmp", PECAS + ".json")
+
+
+def mudar_peca(d):
+    with trava:
+        p = ler_pecas()
+        nomes = list(p) if d.get("acao") == "tirar-todas" else [str(d.get("nome"))]
+        for n in nomes:
+            if p.pop(n, None):
+                try:
+                    os.remove(os.path.join(PECAS, n + ".png"))
+                except FileNotFoundError:
+                    pass
+        salvar_pecas(p)
+
+
+# ---------- rotinas: o servidor faz sozinho na hora marcada ----------
+ROTINAS = ("app", "servico", "imagens", "lixeira")
+
+
+def agora_em(fuso):
+    """Hora de onde a pessoa mora, mesmo que o servidor esteja no horario de Londres."""
+    try:
+        import datetime, zoneinfo
+        return datetime.datetime.now(zoneinfo.ZoneInfo(fuso)).timetuple()
+    except Exception:
+        return time.localtime()
+
+
+def limpar_lixeira(dias=30):
+    n = 0
+    for i in os.listdir(LIXEIRA):
+        try:
+            with open(os.path.join(LIXEIRA, i, "info.json"), encoding="utf-8") as f:
+                velho = json.load(f)["quando"] < time.time() - dias * 86400
+        except (OSError, ValueError, KeyError):
+            continue
+        if velho:
+            shutil.rmtree(os.path.join(LIXEIRA, i), ignore_errors=True)
+            n += 1
+    return n
+
+
+def fazer_rotina(r):
+    if r["acao"] == "app":
+        if any(a["id"] == r["alvo"] for a in apps.ver(True)):
+            ajudante("reiniciar", r["alvo"])
+            return "App reiniciado."
+        raise Erro("Esse app não está mais instalado.")
+    if r["acao"] == "servico":
+        ajudante("servico", r["alvo"])
+        return "Serviço reiniciado."
+    if r["acao"] == "imagens":
+        return ajudante("limpar").strip() or "Limpeza feita."
+    n = limpar_lixeira()
+    return f"{n} {'item apagado' if n == 1 else 'itens apagados'}."
+
+
+def marcar_rotina(i, **k):
+    with trava:
+        cfg = ler_config()
+        for r in cfg.get("rotinas", []):
+            if r["id"] == i:
+                r.update(k)
+        salvar_config(cfg)
+
+
+def rodar_rotina(r):
+    try:
+        marcar_rotina(r["id"], quando=int(time.time()), ok=True, texto=fazer_rotina(r))
+    except (Erro, OSError) as e:
+        marcar_rotina(r["id"], quando=int(time.time()), ok=False, texto=str(e))
+
+
+def rotinas():
+    while True:
+        time.sleep(20)
+        try:
+            for r in ler_config().get("rotinas", []):
+                t = agora_em(r["fuso"])
+                dia, minuto = time.strftime("%Y-%m-%d", t), t.tm_hour * 60 + t.tm_min
+                h, m = map(int, r["hora"].split(":"))
+                # se o servidor estava desligado, ainda vale ate uma hora depois
+                if r["ligada"] and t.tm_wday in r["dias"] and r.get("dia") != dia and 0 <= minuto - h * 60 - m < 60:
+                    marcar_rotina(r["id"], dia=dia)
+                    rodar_rotina(r)
+        except (Erro, OSError, ValueError, KeyError) as e:
+            print("rotinas:", e, file=sys.stderr, flush=True)
+
+
+def mudar_rotina(d):
+    acao = d.get("acao")
+    with trava:
+        cfg = ler_config()
+        l = cfg.setdefault("rotinas", [])
+        r = next((x for x in l if x["id"] == d.get("id")), None)
+        if acao == "criar":
+            oque, alvo, hora, dias, fuso = str(d.get("oque")), str(d.get("alvo") or ""), str(d.get("hora")), d.get("dias"), str(d.get("fuso", ""))[:60]
+            if oque not in ROTINAS or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", hora) or not isinstance(dias, list) or not dias or not all(type(x) is int and 0 <= x <= 6 for x in dias):
+                raise Erro("Escolhe o que fazer, a hora e pelo menos um dia.")
+            if oque == "servico" and not SERVICOS.get(alvo, {}).get("reinicia") or oque == "app" and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", alvo):
+                raise Erro("Escolhe o que reiniciar.")
+            if len(l) >= 30:
+                raise Erro("O limite é de 30 rotinas.")
+            if not re.fullmatch(r"[A-Za-z_+-]+(/[A-Za-z0-9_+-]+){0,2}", fuso):
+                fuso = ""
+            t = agora_em(fuso)
+            h, m = map(int, hora.split(":"))
+            passou = t.tm_hour * 60 + t.tm_min >= h * 60 + m  # criada depois da hora: comeca no proximo dia
+            l.append({"id": secrets.token_hex(4), "acao": oque, "alvo": alvo, "nome": str(d.get("nome", ""))[:40], "hora": hora, "dias": sorted(set(dias)), "fuso": fuso, "ligada": True, "dia": time.strftime("%Y-%m-%d", t) if passou else ""})
+        elif not r:
+            raise Erro("Essa rotina não existe mais.", 404)
+        elif acao == "apagar":
+            l.remove(r)
+        elif acao == "ligar":
+            r["ligada"] = bool(d.get("ligada"))
+        elif acao != "agora":
+            raise Erro("Ação desconhecida.")
+        salvar_config(cfg)
+    if acao == "agora":
+        rodar_rotina(r)
+    return {"rotinas": ler_config().get("rotinas", [])}
+
+
+# ---------- relatorio de problemas ----------
+ANTERIOR = BASE + ".anterior"
+
+
+def versao_anterior():
+    m = re.search(r'^VERSAO = "([0-9.]+)"', ler(ANTERIOR + "/server.py"), re.M)
+    return m[1] if m else ""
+
+
+def diagnostico():
+    """Confere o servidor inteiro e monta um texto pra colar numa conversa. Nao leva senha, arquivo nem endereco."""
+    e, l = estado(), []
+
+    def por(nome, ok, info):
+        l.append({"nome": nome, "ok": ok, "info": info})
+    gb = lambda b: f"{b / 1024**3:.1f} GB"
+    livre = e["disco"]["total"] - e["disco"]["usado"]
+    por("Disco", livre > .08 * e["disco"]["total"], f"{gb(livre)} livres de {gb(e['disco']['total'])}")
+    pr = e["ram"]["usado"] / e["ram"]["total"]
+    por("Memória", pr < .92, f"{pr:.0%} em uso de {gb(e['ram']['total'])}")
+    if e["temp"] is not None:
+        por("Temperatura", e["temp"] < 88, f"{e['temp']} °C")
+    por("Docker", not e["docker"], e["docker"] or "Funcionando")
+    for s in e["servicos"]:
+        por(s["nome"], s["ok"], "Funcionando" if s["ok"] else "Parado")
+    for a in e["apps"]:
+        por(a["nome"], a["estado"] == "running" or None if a["estado"] != "restarting" else False, {"running": "Funcionando", "restarting": "Reiniciando sem parar"}.get(a["estado"], "Parado"))
+    u = e["atualizacao"]
+    por("Atualizações", not u["erro"], u["erro"] or ("Versão " + u["nova"] + " disponível" if u["tem"] else "Em dia"))
+    b = copia.info
+    tem = bool(b.get("config", {}).get("uuid"))
+    por("Backup", None if not tem else not b["estado"].get("erro"), "Não configurado" if not tem else b["estado"].get("erro") or "Configurado")
+    for r in ler_config().get("rotinas", []):
+        if r.get("ok") is False:
+            por("Rotina das " + r["hora"], False, r.get("texto", ""))
+    try:
+        registro = ajudante("registro-painel", tempo=30).strip()
+    except Erro as x:
+        registro = str(x)
+    so = re.search(r'^PRETTY_NAME="(.+)"', ler("/etc/os-release"), re.M)
+    texto = [f"MV OS {VERSAO} (anterior: {versao_anterior() or 'nenhuma'})", f"Sistema: {so[1] if so else '?'}, Python {sys.version.split()[0]}", f"Ligado há {e['ligado'] / 3600:.0f} h", ""]
+    texto += [f"[{'ok' if i['ok'] else 'ERRO' if i['ok'] is False else '--'}] {i['nome']}: {i['info']}" for i in l]
+    return {"itens": l, "texto": "\n".join([*texto, "", "Registro do painel:", registro[-6000:] or "(vazio)"])}
+
+
 # Tudo que um membro pode usar. O que nao esta aqui e so do dono.
 LIVRES = {"/api/" + r for r in ("estado inicio arquivos lixeira enviar papel pasta renomear mover excluir compartilhar buscar fotos texto "
-                                "compactar extrair tarefa visual senha sair abrir progresso avatar").split()}
+                                "compactar extrair tarefa visual senha sair abrir progresso avatar notas musicas").split()}
 
 
 class Painel(BaseHTTPRequestHandler):
@@ -1159,7 +1460,7 @@ class Painel(BaseHTTPRequestHandler):
         self.tratar(self.put)
 
     def get(self, rota, q):
-        fixos = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/enfeites.js": ("enfeites.js", "text/javascript"), "/estilo.css": ("estilo.css", "text/css")}
+        fixos = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/enfeites.js": ("enfeites.js", "text/javascript"), "/extras.js": ("extras.js", "text/javascript"), "/estilo.css": ("estilo.css", "text/css")}
         if rota in fixos:
             with open(os.path.join(BASE, fixos[rota][0]), "rb") as f:
                 return self.enviar(f.read(), tipo=fixos[rota][1] + "; charset=utf-8")
@@ -1177,6 +1478,14 @@ class Painel(BaseHTTPRequestHandler):
                 raise Erro("Não encontrado", 404)
             with open(avatar(), "rb") as f:
                 return self.enviar(f.read(), tipo="image/jpeg")
+        if rota == "/peca":
+            n = q.get("n", "")
+            if not bilhete_ok("//peca", q) or not re.fullmatch(r"[a-z0-9]{2,30}", n) or n not in ler_pecas():
+                raise Erro("Não encontrado", 404)
+            with open(os.path.join(PECAS, n + ".png"), "rb") as f:
+                dados = f.read()
+            self.cabecalhos(200, "image/png", len(dados), [("Cache-Control", "private, max-age=86400")])
+            return self.wfile.write(dados)
         if rota == "/mini":
             rel = q.get("p", "")
             if not bilhete_ok(rel, q):
@@ -1198,6 +1507,14 @@ class Painel(BaseHTTPRequestHandler):
             return self.enviar(inicio())
         if rota == "/api/fotos":
             return self.enviar(fotos())
+        if rota == "/api/musicas":
+            return self.enviar(musicas())
+        if rota == "/api/notas":
+            return self.enviar({"notas": ordem_notas(ler_notas())})
+        if rota == "/api/rotinas":
+            return self.enviar({"rotinas": ler_config().get("rotinas", [])})
+        if rota == "/api/diagnostico":
+            return self.enviar(diagnostico())
         if rota == "/api/texto":
             return self.enviar(ler_texto(q.get("p")))
         if rota == "/api/progresso":
@@ -1304,6 +1621,24 @@ class Painel(BaseHTTPRequestHandler):
                 f.write(dados)
             os.replace(avatar() + ".tmp", avatar())
             return self.enviar({"avatar": link_avatar()})
+        if rota == "/api/peca":
+            n, nome, r = self.headers.get("Content-Length", ""), q.get("n", ""), q.get("r", "")
+            if not n.isdigit() or int(n) > 3_000_000:
+                raise Erro("Esse desenho é grande demais.", 413)
+            dados = self.rfile.read(int(n))
+            if not re.fullmatch(r"[a-z0-9]{2,30}", nome) or not re.fullmatch(r"\d(\.\d{1,4})?", r) or not .2 <= float(r) <= 5 or not dados.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise Erro("Esse desenho não abriu. Tenta um PNG com fundo transparente.")
+            with trava:
+                os.makedirs(PECAS, exist_ok=True)
+                with open(os.path.join(PECAS, nome + ".tmp"), "wb") as f:
+                    f.write(dados)
+                os.replace(os.path.join(PECAS, nome + ".tmp"), os.path.join(PECAS, nome + ".png"))
+                p = ler_pecas()
+                if len(p) >= 200 and nome not in p:
+                    raise Erro("O limite é de 200 desenhos.")
+                p[nome] = {"r": float(r), "v": int(time.time() * 1000)}
+                salvar_pecas(p)
+            return self.enviar({"ok": True})
         if rota != "/api/enviar":
             raise Erro("Não encontrado", 404)
         pasta, nome = caminho(q.get("p")), nome_ok(q.get("nome"))
@@ -1363,6 +1698,7 @@ class Painel(BaseHTTPRequestHandler):
                 "/api/rede": self.rede, "/api/energia": self.energia, "/api/compartilhar": self.compartilhar,
                 "/api/contas": self.contas, "/api/texto": gravar_texto, "/api/extrair": lambda d: extrair(d.get("p")),
                 "/api/compactar": lambda d: compactar(self.lista_de(d), d.get("pasta")), "/api/baixar-link": lambda d: baixar_link(d.get("url"), d.get("p")),
+                "/api/notas": mudar_nota, "/api/peca": mudar_peca, "/api/rotinas": mudar_rotina,
                 "/api/tarefa": self.dispensar, "/api/abrir": self.abrir, "/api/servico": self.servico, "/api/links/criar": self.criar_link,
                 "/api/links/remover": self.remover_link, "/api/pasta": self.pasta, "/api/renomear": self.renomear, "/api/mover": self.mover,
                 "/api/excluir": self.excluir, "/api/lixeira": self.lixeira, "/api/app": self.app, "/api/instalar": self.instalar,
@@ -1420,8 +1756,9 @@ class Painel(BaseHTTPRequestHandler):
                 raise Erro("Essa conta não existe mais.", 404)
             if acao == "apagar":
                 del ms[i]
-                if os.path.exists(os.path.join(DADOS, "avatar-" + i)):
-                    os.remove(os.path.join(DADOS, "avatar-" + i))
+                for x in ("avatar-" + i, "papel-" + i, f"notas-{i}.json"):
+                    if os.path.exists(os.path.join(DADOS, x)):
+                        os.remove(os.path.join(DADOS, x))
             elif acao in ("criar", "editar"):
                 ms[i]["cota"] = cota_gb
                 if senha:
@@ -1555,6 +1892,19 @@ class Painel(BaseHTTPRequestHandler):
                 cfg.pop("tentou", None)
                 salvar_config(cfg)
             atualizacao.acordar.set()  # ligou: ja procura e instala na hora
+        elif d.get("acao") == "voltar":
+            if not versao_anterior():
+                raise Erro("Não tem versão anterior guardada.")
+            if any(j["fase"] != "erro" for j in list(apps.jobs.values())) or ocupados:
+                raise Erro("Espera os envios e as instalações terminarem.", 409)
+            ajudante("voltar-versao", tempo=60)
+            with trava:  # sem isso, a versao nova se instalava de novo em um minuto
+                cfg = ler_config()
+                cfg["auto"] = False
+                for g in (cfg, *cfg.get("membros", {}).values()):  # a 1.x nao conhece o bloco de notas
+                    if g.get("visual", {}).pop("v2", None):
+                        g["visual"]["blocos"] = [b for b in g["visual"].get("blocos", []) if b != "notas"]
+                salvar_config(cfg)
         else:
             raise Erro("Ação desconhecida.")
         return atualizacao.ver()
@@ -1699,8 +2049,16 @@ if __name__ == "__main__":
         cfg["chave"] = CHAVE.hex()
         salvar_config(cfg)
     CHAVE = bytes.fromhex(cfg["chave"])
-    threading.Thread(target=atualizacao.rodar, daemon=True).start()
-    threading.Thread(target=copia.rodar, daemon=True).start()
+    if TESTE and not cfg.get("hash"):
+        s = secrets.token_hex(4)
+        cfg["sal"] = secrets.token_hex(16)
+        cfg["hash"] = gerar_hash(s, cfg["sal"])
+        salvar_config(cfg)
+        with open(os.path.join(DADOS, "senha-de-teste.txt"), "w") as f:
+            f.write(s)
+    if not TESTE:
+        for f in (atualizacao.rodar, copia.rodar, rotinas):
+            threading.Thread(target=f, daemon=True).start()
     ThreadingHTTPServer.daemon_threads = True
     ThreadingHTTPServer(("0.0.0.0", PORTA), Painel).serve_forever()
 FIM_MVOS_ARQUIVO
@@ -2194,6 +2552,31 @@ def baixar_painel(mostrar=False):
     return repo, dados
 
 
+VOLTAR = r"""
+A=/opt/liquidos; V=$A.anterior; S=$A.saindo
+responde() { for _ in $(seq 20); do sleep 1; /usr/bin/python3 -c "import urllib.request as u; u.build_opener(u.ProxyHandler({})).open('http://127.0.0.1:8090/', timeout=3)" 2>/dev/null && return 0; done; return 1; }
+[ -f "$V/server.py" ] || exit 1
+rm -rf "$S"; mv "$A" "$S" || exit 1
+mv "$V" "$A" || { mv "$S" "$A"; exit 1; }
+systemctl restart liquidos
+if responde; then mv "$S" "$V"; else mv "$A" "$V"; mv "$S" "$A"; systemctl restart liquidos; fi
+"""
+
+
+def voltar_versao():
+    """Troca a versao atual pela anterior. Se a anterior nao ligar, desfaz sozinho."""
+    if not os.path.isfile(BASE + ".anterior/server.py"):
+        falha("Não tem versão anterior guardada.")
+    r = subprocess.run(["/usr/bin/systemd-run", "--on-active=2", "--unit=liquidos-voltar", "--collect", "/bin/bash", "-c", VOLTAR], capture_output=True, text=True)
+    if r.returncode:
+        falha("Não deu pra voltar: " + r.stderr.strip()[-200:])
+
+
+def registro_painel():
+    r = subprocess.run(["/usr/bin/journalctl", "-u", "liquidos", "-n", "60", "--no-pager", "-o", "short-iso"], capture_output=True, text=True)
+    print(r.stdout[-8000:])
+
+
 def versao_de(texto, padrao):
     m = re.search(padrao, texto, re.M)
     return m[1] if m else "0"
@@ -2466,7 +2849,7 @@ def main():
     if app and not ID.fullmatch(app):
         falha("App inválido.")
     simples = {"backup-ver": backup_ver, "backup-config": backup_config, "backup-iniciar": backup_iniciar, "backup-rodar": backup_rodar,
-               "rede-ligar": rede_ligar, "rede-desligar": rede_desligar}
+               "voltar-versao": voltar_versao, "registro-painel": registro_painel, "rede-ligar": rede_ligar, "rede-desligar": rede_desligar}
     if acao in simples:
         simples[acao]()
     elif acao == "energia" and app in ("reiniciar", "desligar"):
@@ -2557,6 +2940,7 @@ cat > "$PASTA/index.html" <<'FIM_MVOS_ARQUIVO'
 <div id="painel" hidden>
   <nav id="menu" class="vidro" aria-label="Seções">
     <div class="marca"><svg viewBox="0 0 26 26" fill="none" aria-hidden="true"><circle cx="13" cy="13" r="12" stroke="currentColor" stroke-width="1.6"/><path d="M5 17.500V9l4 5.500L13 9v8.500M14.500 9l3.300 8.500L21 9" stroke="currentColor" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round"/></svg><b id="marca">MV OS</b></div>
+    <button id="lupa" type="button"></button>
     <div id="secoes"></div>
     <div id="abertos"></div>
     <p id="maquina"></p>
@@ -2566,6 +2950,8 @@ cat > "$PASTA/index.html" <<'FIM_MVOS_ARQUIVO'
 </div>
 <div id="envios" class="solido" hidden></div>
 <dialog id="caixa"></dialog>
+<section id="tocador" class="solido" aria-label="Tocador de música" hidden></section>
+<div id="prova" class="solido" role="status" hidden></div>
 <div id="faixa" class="solido" role="status" hidden></div>
 <div id="aviso" role="status" hidden></div>
 <input type="file" id="escolher" multiple hidden>
@@ -2574,6 +2960,7 @@ cat > "$PASTA/index.html" <<'FIM_MVOS_ARQUIVO'
 <input type="file" id="escolherPapel" accept="image/*" hidden>
 <input type="file" id="escolherAvatar" accept="image/*" hidden>
 <script src="enfeites.js"></script>
+<script src="extras.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
@@ -3101,6 +3488,54 @@ body:has(#painel[hidden]) #cena{bottom:0}
 [data-epoca=verao] .barra i{background:repeating-linear-gradient(-45deg,#1fb0c0 0px 8px,#fff 8px 16px,#ff8f6b 16px 24px)}
 @media(min-width:781px) and (max-width:1250px){.ilustra{max-width:440px}}
 [data-epoca]:not([data-epoca=natal]) .quadro>header{margin-top:5px}
+
+/* ---------- 2.0 ---------- */
+#lupa{display:flex;align-items:center;gap:10px;width:100%;margin:-8px 0 12px;padding:8px 12px;border-radius:12px;border:1px solid rgb(var(--t)/.18);background:rgb(var(--f)/.18);color:rgb(var(--t)/.85);text-align:left}
+#lupa:hover{background:rgb(var(--t)/.1)}#lupa svg{width:18px;height:18px}#lupa span{margin-right:auto}kbd{font:inherit;font-size:.78rem;color:rgb(var(--t)/.75)}
+[data-menu=baixo] #lupa{display:none}
+.rapida .busca{max-width:none;font-size:1.05rem}
+.achados{display:grid;gap:2px;max-height:52dvh;overflow:auto;margin:0 -8px}
+.achados button{display:grid;grid-template-columns:22px minmax(0,1fr) minmax(0,auto);align-items:center;gap:12px;padding:9px 10px;min-height:44px;border:0;border-radius:12px;background:none;text-align:left}
+.achados button>*{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.achados svg{width:21px;height:21px;color:var(--luz)}[data-modo=claro] .achados svg{color:inherit}
+.achados .on,.achados button:hover{background:rgb(var(--t)/.14)}.achados p{padding:8px 10px}.achados small{max-width:180px}
+/* notas */
+.notas{columns:3 260px;column-gap:14px}.nota{break-inside:avoid;margin-bottom:14px;padding:16px 18px;display:grid;gap:10px;position:relative}
+.nota[data-cor="1"]{background:color-mix(in srgb,var(--tinta) 46%,var(--solido));border:1px solid color-mix(in srgb,var(--tinta) 60%,rgb(var(--t)/.3))}
+[data-modo=claro] .nota[data-cor="1"]{background:color-mix(in srgb,var(--tinta) 22%,#fff)}
+.abrenota{display:grid;gap:6px;border:0;background:none;padding:0;text-align:left;width:100%;border-radius:8px}.abrenota b{font-size:1.04rem;font-weight:600;overflow-wrap:anywhere}.abrenota p{white-space:pre-wrap;overflow-wrap:anywhere}.abrenota:empty{display:none}
+.itens{display:grid;gap:7px}.itens .check{overflow-wrap:anywhere;align-items:start}.itens .check span{min-width:0}.itens .feito span{text-decoration:line-through;color:rgb(var(--t)/.7)}
+.pes{display:flex!important;flex-wrap:wrap;gap:4px 14px}.pes span{display:inline-flex;align-items:center;gap:5px}.pes svg{width:16px;height:16px}
+.notas.mini{columns:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.nota.curta{margin:0;padding:14px;border-radius:14px;background:rgb(var(--t)/.08);align-content:start}.nota.curta .abrenota p{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.formNota .texto{resize:vertical;min-height:130px}.itens.edita>div{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center}.itens.edita .botao{padding:8px}
+.paleta{display:flex;gap:10px;flex-wrap:wrap}.paleta button{width:34px;height:34px;border-radius:50%;border:2px solid rgb(var(--t)/.35)}.paleta [aria-pressed=true]{outline:2px solid rgb(var(--t));outline-offset:2px}
+.lembrete{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:color-mix(in srgb,#3f74ad 42%,var(--solido))}.lembrete svg{width:22px;height:22px}.lembrete span{margin-right:auto;min-width:0;overflow-wrap:anywhere}
+input[type=datetime-local],input[type=time]{color-scheme:inherit;min-height:44px}
+/* musica */
+.faixas{padding:6px}.faixa{display:grid;grid-template-columns:38px minmax(0,1fr) auto;align-items:center;gap:14px;width:100%;padding:8px 12px;border:0;border-radius:12px;background:none;text-align:left}
+.faixa:hover{background:rgb(var(--t)/.09)}.faixa[aria-current]{background:rgb(var(--t)/.17)}.faixa[aria-current] .nome{font-weight:600}
+.faixa .nome,.quemtoca .nome,.faixa .nome small,.quemtoca small{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#tocador{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:8;width:min(760px,calc(100vw - 28px));padding:10px 12px;display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px 14px;align-items:center}
+.quemtoca{display:flex;align-items:center;gap:12px;min-width:0;border:0;background:none;text-align:left;padding:0}.controles{display:flex;align-items:center;gap:2px}.controles .botao,.fechasom{width:42px;height:42px;padding:0;min-height:0}.controles .forte{border-radius:50%;margin:0 4px}
+.controles .liga{color:rgb(var(--t)/.7)}.controles .liga[aria-pressed=true]{color:var(--luz);background:rgb(var(--t)/.14)}[data-modo=claro] .controles .liga[aria-pressed=true]{color:inherit}
+.andasom{grid-column:1/-1;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;font-variant-numeric:tabular-nums}.andasom input{padding:0;border:0;background:none;accent-color:var(--luz);height:20px}
+.comsom:not(.navegando) #conteudo{margin-bottom:110px}.comsom #aviso{bottom:140px}.navegando #tocador{display:none}
+[data-menu=baixo] #tocador{bottom:92px}[data-menu=baixo].comsom #aviso{bottom:216px}
+/* desenhos */
+.pecas{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:14px}.cartaPeca{padding:14px;display:grid;gap:4px;justify-items:center;text-align:center}.cartaPeca .peca{width:100%;height:120px;margin-bottom:6px}.cartaPeca .acoes{justify-content:center;gap:4px;flex-wrap:nowrap}.cartaPeca .acoes .leve{padding:8px}
+#prova{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:12;width:min(640px,calc(100vw - 24px));padding:14px 18px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}#prova>:first-child{margin-right:auto;flex:1 1 200px}#prova .acoes{margin:0;flex-wrap:wrap}.navegando #prova{display:none}
+/* rotinas e relatorio */
+.rotina{flex-wrap:wrap}.rotina .nome{flex:1 1 180px}.rotina>input{flex:none}
+.checagem{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:4px 24px}.checagem>div{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:10px;align-items:baseline;padding:6px 0}.checagem small{text-align:right;overflow-wrap:anywhere}.ponto.neutro{background:rgb(var(--t)/.45)!important}
+.relato{min-height:200px;max-height:34dvh;font-size:.85rem}
+.casa>[data-b=notas]{grid-column:span 12}
+@media(max-width:780px){
+ #lupa{display:none}#tocador,[data-menu=baixo] #tocador{bottom:calc(74px + var(--pe));left:8px;right:8px;width:auto;transform:none;gap:4px 6px;padding:8px 10px}.controles [data-b=misturar],.controles [data-b=repetir]{display:none}
+ .comsom #aviso,[data-menu=baixo].comsom #aviso{bottom:calc(196px + var(--pe))}.comsom .fab{bottom:calc(190px + var(--pe))!important}
+ .pecas{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.notas{columns:1}.notas.mini{grid-template-columns:1fr}#prova{top:calc(8px + var(--topo))}#prova .acoes{width:100%}#prova .acoes>*{flex:1 1 auto}.achados small{max-width:110px}}
+.rapida .busca{order:0!important}
+.provando:not(.navegando) #painel{padding-top:104px!important}.provando:not([data-menu=baixo]) #menu{top:104px!important;height:calc(100dvh - 120px)!important}
+@media(max-width:780px){.provando:not(.navegando) #painel{padding-top:calc(172px + var(--topo))!important}.provando #menu{top:auto!important;height:auto!important}}
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/enfeites.js" <<'FIM_MVOS_ARQUIVO'
 /* desenhos dos temas de epoca. Cada peca: [largura, altura, desenho], com o pe no ponto 0,0 */
@@ -3441,6 +3876,176 @@ function anel(t){const R=(n,r0,f)=>seq(n,i=>g(`transform="translate(80 80) rotat
  return A[t]?A[t]():""}
 return{borda,recheio,anel,P,T,ilustra,topo,chao,astros,no:(t,f)=>NO[T[t].no](f),tem:t=>!!T[t]}})();
 FIM_MVOS_ARQUIVO
+cat > "$PASTA/extras.js" <<'FIM_MVOS_ARQUIVO'
+"use strict";
+/* MV OS 2.0: busca rapida, notas, musica, desenhos dos temas, rotinas e relatorio. Usa as funcoes do app.js, por isso nada roda antes de ele carregar */
+
+/* ---------- busca rapida ---------- */
+const semAcento=t=>t.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+function comandos(){
+ const vai=(h,antes)=>()=>{fechar();antes?.();location.hash===h?mostrar():location.hash=h},aj=k=>vai("#ajustes",()=>aba=k),l=[];
+ for(const[k,n,i]of SECOES)if(!membro()||!SO_DONO.includes(k))l.push([n,"Ir pra",i,vai("#"+k)]);
+ for(const a of listaApps())if(!a.off)l.push([a.nome,"Abrir",a.icone||"elo",a.jan?vai("#abrir/"+a.jan):()=>{fechar();window.open(a.ir,"_blank","noopener,noreferrer")}]);
+ l.push(["Nova nota","Criar","notas",()=>{fechar();editarNota()}],["Enviar arquivos","Fazer","enviar",()=>{fechar();P="";$("escolher").click()}],["Lixeira","Ir pra","lixo",vai("#arquivos/.lixeira")],
+  [epocaAtual()?"Desligar o tema de época":"Ligar o tema de época","Fazer","pincel",()=>{fechar();salvarVisual({epoca:epocaAtual()?"desligado":"auto"})}],
+  [V.modo==="claro"?"Modo escuro":"Modo claro","Fazer","pincel",()=>{fechar();salvarVisual({modo:V.modo==="claro"?"escuro":"claro"})}]);
+ for(const[k,n]of ABAS)if(!membro()||["visual","sistema"].includes(k))l.push([n,"Ajustes","ajustes",aj(k)]);
+ if(!membro())l.push(["Procurar atualização","Ajustes","recarregar",aj("sistema")],["Relatório de problema","Ajustes","escudo",()=>{fechar();relatorio()}],["Voltar pra versão anterior","Ajustes","volta",aj("sistema")]);
+ return l}
+function buscaRapida(){
+ if(!E||$("painel").hidden)return;const base=comandos(),campoB=el("input.busca",{type:"search",placeholder:"Apps, telas, ajustes e arquivos","aria-label":"Buscar no MV OS",autocomplete:"off"}),lista=el("div.achados",{role:"listbox"});let arqs=[],vez=0,foco=0,t;
+ const linhas=()=>{const q=semAcento(campoB.value.trim()),ps=q.split(/\s+/);
+  const nota=x=>{const n=semAcento(x[0]);return n.startsWith(q)?0:n.includes(" "+q)?1:2};
+  return[...(q?base.filter(x=>ps.every(p=>semAcento(x[0]+" "+x[1]).includes(p))).sort((a,b)=>nota(a)-nota(b)):base).slice(0,q?7:9),
+   ...arqs.slice(0,12).map(i=>[i.nome,i.p.split("/").slice(0,-1).join(" / ")||"Meus arquivos",i.tipo,()=>{fechar();i.pasta?irPara(i.p):EXT_MUSICA.test(i.nome)?tocarLista([i],0):ver({...i,fixa:true})}])]};
+ const pinta=()=>{const l=linhas();foco=Math.min(foco,Math.max(0,l.length-1));lista.replaceChildren(...l.length?l.map(([n,s,i,f],k)=>el("button"+(k===foco?".on":""),{type:"button",role:"option","aria-selected":k===foco,onclick:f},ic(i),el("span",{},n),el("small",{},s))):[el("p.sub",{},campoB.value.trim().length<2?"Escreve pelo menos 2 letras pra procurar nos arquivos.":"Nada com esse nome.")]);lista.querySelector(".on")?.scrollIntoView({block:"nearest"})};
+ campoB.oninput=()=>{foco=0;arqs=[];pinta();clearTimeout(t);const q=campoB.value.trim(),eu=++vez;if(q.length>1)t=setTimeout(()=>api("buscar?q="+encodeURIComponent(q)).then(r=>{if(eu===vez&&campoB.isConnected){arqs=r;pinta()}},()=>{}),260)};
+ campoB.onkeydown=e=>{const l=linhas();if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();foco=(foco+(e.key==="ArrowDown"?1:-1)+l.length)%(l.length||1);pinta()}else if(e.key==="Enter"){e.preventDefault();l[foco]?.[3]()}};
+ abrir(false,el("div.corpo.rapida",{},el("h2",{},"Buscar"),campoB,lista,el("div.acoes",{},cancelar("Fechar"))));pinta();campoB.focus()}
+document.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==="k"){e.preventDefault();if(!$("caixa").open)buscaRapida()}});
+
+/* ---------- notas ---------- */
+const CORES_NOTA=["","#8a5a1a","#a23b4a","#2f7d52","#2f6299","#6f4a9c","#a34f7a"];
+const quandoNota=s=>new Date(s*1000).toLocaleString("pt-BR",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+let notas=[];
+async function verNotas(id){const r=await api("notas");notas=r.notas;desenharNotas();if(id){history.replaceState(null,"","#notas");const n=notas.find(x=>x.id===id);n?editarNota(n):avisar("Essa nota não existe mais.")}}
+function desenharNotas(q=""){
+ const s=semAcento(q),l=notas.filter(n=>!s||semAcento([n.titulo,n.texto,...n.itens.map(i=>i.t)].join(" ")).includes(s)),busca=el("input.busca",{type:"search",placeholder:"Buscar nas notas","aria-label":"Buscar nas notas"});
+ const grade=l=>l.length?el("div.notas",{},l.map(n=>cartaoNota(n))):el("div.vidro.vazio",{},"Nenhuma nota com isso.");
+ busca.oninput=()=>{const z=semAcento(busca.value.trim());$("gradeNotas").replaceChildren(grade(notas.filter(n=>semAcento([n.titulo,n.texto,...n.itens.map(i=>i.t)].join(" ")).includes(z))))};
+ pagina(el("div.topo",{},el("div",{},el("h1",{},"Notas"),el("p.sub",{},notas.length?plural(notas.length,"nota","notas"):"Ideias, listas e lembretes")),notas.length>3&&busca,el("button.botao.forte.fab",{onclick:()=>editarNota()},ic("mais"),"Nova nota")),
+  notas.length?el("div",{id:"gradeNotas"},grade(l)):el("div.vidro.convite.alto",{},ic("notas"),el("p",{},"Nenhuma nota ainda. Guarda uma ideia, uma lista ou um lembrete com hora."),el("button.botao.forte",{onclick:()=>editarNota()},"Escrever a primeira")))}
+async function marcarItem(n,i,f){const t=n.itens[i].t,r=await tentar(()=>api("notas",{acao:"marcar",id:n.id,i,t,f}));if(r){notas=r.notas;if(vista==="notas")desenharNotas();else atualizar()}else if(vista==="notas")verNotas()}
+function cartaoNota(n,curta){const abre=()=>curta?location.hash="notas/"+n.id:editarNota(n),tem=n.lista&&n.itens.length;
+ return el("article.nota"+(curta?".curta":".vidro"),{style:n.cor?{"--tinta":n.cor}:{},"data-cor":n.cor?1:0},
+  el("button.abrenota",{onclick:abre,"aria-label":"Abrir nota "+(n.titulo||n.texto.slice(0,40)||"sem título")},n.titulo&&el("b",{},n.titulo),!n.lista&&n.texto&&el("p",{},n.texto.length>420?n.texto.slice(0,420)+"…":n.texto)),
+  tem&&el("div.itens",{},n.itens.slice(0,curta?3:8).map((x,i)=>el("label.check"+(x.f?".feito":""),{},el("input",{type:"checkbox",checked:x.f,onchange:e=>marcarItem(n,i,e.target.checked)}),el("span",{},x.t))),(n.n??n.itens.length)>(curta?3:8)&&el("small",{},`e mais ${(n.n??n.itens.length)-(curta?3:8)}`)),
+  (n.fixa||n.lembrete>0)&&el("small.pes",{},n.fixa&&el("span",{},ic("alfinete"),"Fixada"),n.lembrete>0&&el("span",{},ic("sino"),quandoNota(n.lembrete))))}
+function editarNota(n){
+ const o=n||{titulo:"",texto:"",itens:[],lista:false,cor:"",fixa:false,lembrete:0};let cor=o.cor,lista=o.lista;
+ const ti=el("input",{value:o.titulo,maxLength:120,placeholder:"Título","aria-label":"Título"}),tx=el("textarea.texto",{rows:8,maxLength:20000,placeholder:"Escreve aqui","aria-label":"Texto"});tx.value=o.lista?"":o.texto;
+ const cx=el("div.itens.edita"),fixa=el("input",{type:"checkbox",checked:o.fixa}),lz=x=>String(x).padStart(2,"0"),local=s=>{const d=new Date(s*1000);return`${d.getFullYear()}-${lz(d.getMonth()+1)}-${lz(d.getDate())}T${lz(d.getHours())}:${lz(d.getMinutes())}`},lem=campo("Lembrar em (opcional)",{type:"datetime-local",value:o.lembrete?local(o.lembrete):""});
+ const linha=(t="",f=false)=>{const c=el("input",{type:"checkbox",checked:f,"aria-label":"Feito"}),i=el("input",{value:t,maxLength:300,placeholder:"Item","aria-label":"Item"}),d=el("div",{},c,i,el("button.botao.leve",{type:"button","aria-label":"Tirar item",onclick:()=>d.remove()},ic("fechar")));i.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();const x=linha();d.after(x);x.children[1].focus()}else if(e.key==="Backspace"&&!i.value&&cx.children.length>1){e.preventDefault();const a=d.previousElementSibling||d.nextElementSibling;d.remove();a.children[1].focus()}};return d};
+ const mais=el("button.botao",{type:"button",style:{justifySelf:"start"},onclick:()=>{const x=linha();cx.append(x);x.children[1].focus()}},ic("mais"),"Item"),itens=()=>[...cx.children].map(d=>({t:d.children[1].value,f:d.children[0].checked}));
+ const tipos=el("div.temas"),pinta=()=>{tx.hidden=lista;cx.hidden=mais.hidden=!lista;tipos.replaceChildren(...[[false,"Texto"],[true,"Lista"]].map(([k,t])=>el("button.botao",{type:"button","aria-pressed":lista===k,onclick:()=>{if(lista===k)return;lista=k;if(k){cx.replaceChildren(...(tx.value.trim()?tx.value.split("\n").filter(x=>x.trim()):[""]).map(x=>linha(x)))}else tx.value=itens().map(x=>x.t).filter(Boolean).join("\n");pinta()}},t)))};
+ const paleta=el("div.paleta",{role:"group","aria-label":"Cor"}),cores=()=>paleta.replaceChildren(...CORES_NOTA.map((c,i)=>el("button",{type:"button","aria-pressed":cor===c,"aria-label":c?"Cor "+i:"Sem cor",style:{background:c||"transparent"},onclick:()=>{cor=c;cores()}})));
+ if(lista)cx.replaceChildren(...o.itens.map(i=>linha(i.t,i.f)));pinta();cores();
+ const junta=()=>JSON.stringify([ti.value,lista?itens():tx.value,cor,fixa.checked,lem.campo.value,lista]),erro=el("p.erro",{role:"alert"}),b=el("button.botao.forte",{},"Salvar");let limpo=junta(),certeza=false;
+ const sair=()=>junta()===limpo||certeza?fechar():(certeza=true,erro.textContent="Tem mudança sem salvar. Aperta de novo pra descartar.");
+ abrir(false,el("form.formNota",{onsubmit:async e=>{e.preventDefault();b.disabled=true;erro.textContent="";try{const r=await api("notas",{acao:"salvar",...(n?{id:n.id,v:n.v}:{}),titulo:ti.value,texto:lista?"":tx.value,itens:lista?itens():[],lista,cor,fixa:fixa.checked,lembrete:lem.campo.value?Math.floor(new Date(lem.campo.value)/1000):0});notas=r.notas;fechar();avisar("Nota salva.");vista==="notas"?desenharNotas():atualizar()}catch(x){erro.textContent=x.message}b.disabled=false}},
+  el("h2",{},n?"Nota":"Nova nota"),ti,tipos,tx,cx,mais,paleta,lem,el("label.check",{},fixa,"Fixar no começo"),erro,
+  el("div.acoes",{},n&&el("button.botao",{type:"button",style:{marginRight:"auto"},onclick:()=>formulario("Apagar essa nota?",[el("p",{},"Ela não vai pra lixeira, some de vez.")],"Apagar",async()=>{notas=(await api("notas",{acao:"apagar",id:n.id})).notas;if(vista==="notas")desenharNotas()},true)},"Apagar"),el("button.botao",{type:"button",onclick:sair},"Cancelar"),b)));
+ $("caixa").classList.add("fixa");$("caixa").oncancel=e=>{if(junta()!==limpo&&!certeza&&ti.isConnected){e.preventDefault();sair()}};(n?b:ti).focus()}
+function pintarBlocoNotas(){redesenhar("blocoNotas",E.notas,()=>E.notas.notas.length?[el("div.notas.mini",{},E.notas.notas.map(n=>cartaoNota(n,true)))]:[el("div.convite",{},ic("notas"),el("p",{},"Suas notas e listas aparecem aqui."),el("button.botao",{onclick:()=>editarNota()},"Nova nota"))])}
+const lembreteVisto=async id=>{if(await tentar(()=>api("notas",{acao:"avisado",id})))atualizar()};
+const cartaoLembrete=l=>el("div.alerta.lembrete",{role:"status"},ic("sino"),el("span",{},l.t),el("button.botao",{onclick:()=>location.hash="notas/"+l.id},"Abrir"),el("button.botao",{onclick:()=>lembreteVisto(l.id)},"Feito"));
+const lembrados=new Set();
+function avisarLembretes(){for(const l of E.notas?.lembretes||[])if(!lembrados.has(l.id+l.t)){lembrados.add(l.id+l.t);if(vista!=="inicio")avisar("Lembrete: "+l.t)}}
+
+/* ---------- musica: continua tocando quando voce troca de tela ---------- */
+const EXT_MUSICA=/\.(mp3|flac|wav|ogg|m4a|opus|aac)$/i;
+let som=null,tocando=[],faixaAtual=-1,ordemTocar=[],musicas=[],musicasQuando=0,misturado=false,repete=false,falhasSom=0;
+const daFaixa=i=>{const n=i.nome.replace(/\.[^.]+$/,"").replace(/^\d{1,3}\s*[-._]\s*/,"").replaceAll("_"," "),p=n.split(" - ");return p.length>1?[p.slice(1).join(" - "),p[0]]:[n,i.p.split("/").slice(-2,-1)[0]||"Músicas"]};
+async function pegarMusicas(){const r=await api("musicas");musicas=r.itens;musicasQuando=Date.now();return r}
+async function verMusicas(){const r=await pegarMusicas();
+ const busca=el("input.busca",{type:"search",placeholder:"Buscar música","aria-label":"Buscar música"});
+ const lista=l=>l.length?el("div.vidro.tabela.faixas",{},l.slice(0,600).map((i,k)=>{const[t,a]=daFaixa(i);return el("button.faixa",{"data-p":i.p,onclick:()=>tocarLista(l,k)},el("span.lad",{style:{background:TINTA["Músicas"]}},ic("Músicas")),el("span.nome",{},t,el("small",{},a)),el("small",{},tam(i.t)))})):el("div.vidro.vazio",{},"Nenhuma música com esse nome.");
+ busca.oninput=()=>{const q=semAcento(busca.value.trim());$("faixas").replaceChildren(lista(musicas.filter(i=>semAcento(i.p).includes(q))));marcarFaixa()};
+ const envia=()=>{P="Músicas";$("escolher").click()};
+ pagina(el("div.topo",{},el("div",{},el("h1",{},"Músicas"),el("p.sub",{},r.total?plural(r.total,"música","músicas"):"O que você tem guardado no servidor")),r.total>5&&busca,r.total>0&&el("button.botao",{onclick:envia},ic("enviar"),"Enviar"),r.total>0&&el("button.botao.forte",{onclick:()=>{misturado=true;tocarLista(musicas,Math.random()*musicas.length|0)}},ic("misturar"),"Tocar misturado")),
+  r.total?el("div",{id:"faixas"},lista(musicas)):el("div.vidro.convite.alto",{},ic("Músicas"),el("p",{},"Nenhuma música ainda. Envia seus arquivos MP3, FLAC ou M4A pra pasta Músicas e toca daqui, sem anúncio."),el("button.botao.forte",{onclick:envia},"Enviar músicas")));marcarFaixa()}
+function embaralhar(){ordemTocar=tocando.map((_,i)=>i);if(misturado){for(let i=ordemTocar.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[ordemTocar[i],ordemTocar[j]]=[ordemTocar[j],ordemTocar[i]]}ordemTocar=[faixaAtual,...ordemTocar.filter(i=>i!==faixaAtual)]}}
+function tocarLista(l,k){tocando=l;faixaAtual=k;falhasSom=0;embaralhar();tocarFaixa()}
+async function tocarFaixa(){let i=tocando[faixaAtual];if(!i)return;
+ if(!som){som=new Audio();som.onended=()=>pularFaixa(1,true);som.ontimeupdate=pintarTempo;som.onplay=som.onpause=()=>pintarTocador();som.onplaying=()=>falhasSom=0;
+  som.onerror=()=>{if(!som.src||faixaAtual<0)return;avisar("Não deu pra tocar "+daFaixa(tocando[faixaAtual])[0]+".");if(++falhasSom<4&&tocando.length>1)setTimeout(()=>pularFaixa(1,true),600)}}
+ // os links vencem: depois de 4 horas pega outros
+ if(musicasQuando&&Date.now()-musicasQuando>4*36e5){try{await pegarMusicas();const novo=new Map(musicas.map(x=>[x.p,x]));tocando=tocando.map(x=>novo.get(x.p)||x);i=tocando[faixaAtual]}catch{}}
+ som.src=link(i,true);som.play().catch(()=>{});montarTocador();marcarFaixa();
+ if("mediaSession"in navigator){const[t,a]=daFaixa(i);navigator.mediaSession.metadata=new MediaMetadata({title:t,artist:a,album:"MV OS",artwork:[{src:"icone.png"}]});
+  for(const[n,f]of[["play",()=>som.play()],["pause",()=>som.pause()],["previoustrack",()=>pularFaixa(-1)],["nexttrack",()=>pularFaixa(1)]])try{navigator.mediaSession.setActionHandler(n,f)}catch{}}}
+function pularFaixa(d,sozinho){if(!tocando.length)return;if(d<0&&som.currentTime>4){som.currentTime=0;return}
+ let k=ordemTocar.indexOf(faixaAtual)+d;if(k<0)k=0;if(k>=ordemTocar.length){if(sozinho&&!repete)return pintarTocador();k=0}faixaAtual=ordemTocar[k];tocarFaixa()}
+const relogioSom=s=>isFinite(s)?`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,"0")}`:"0:00";
+function montarTocador(){const c=$("tocador"),[t,a]=daFaixa(tocando[faixaAtual]),b=(i,n,f,p)=>el("button.botao.leve"+(p?".liga":""),{title:n,"aria-label":n,"data-b":i,onclick:f},ic(i));
+ const regua=el("input",{type:"range",id:"somRegua",min:0,max:1000,value:0,"aria-label":"Posição da música"});regua.oninput=()=>{if(isFinite(som.duration))som.currentTime=regua.value/1000*som.duration};
+ c.replaceChildren(el("button.quemtoca",{onclick:()=>location.hash="musicas",title:"Ver músicas"},el("span.lad",{style:{background:TINTA["Músicas"]}},ic("Músicas")),el("span.nome",{},t,el("small",{},a))),
+  el("div.controles",{},b("misturar","Misturar",()=>{misturado=!misturado;embaralhar();pintarTocador()},1),b("anterior","Anterior",()=>pularFaixa(-1)),el("button.botao.forte",{id:"somPlay",onclick:()=>som.paused?som.play().catch(()=>{}):som.pause()}),b("proxima","Próxima",()=>pularFaixa(1)),b("repetir","Repetir",()=>{repete=!repete;pintarTocador()},1)),
+  el("button.botao.leve.fechasom",{title:"Fechar","aria-label":"Fechar o tocador",onclick:pararMusica},ic("fechar")),el("div.andasom",{},el("small",{id:"somAgora"},"0:00"),regua,el("small",{id:"somTotal"},"0:00")));
+ c.hidden=false;document.documentElement.classList.add("comsom");pintarTocador()}
+function pintarTocador(){const b=$("somPlay");if(!b||!som)return;b.replaceChildren(ic(som.paused?"tocar":"pausa"));b.setAttribute("aria-label",som.paused?"Tocar":"Pausar");$("tocador").querySelectorAll(".liga").forEach(x=>x.setAttribute("aria-pressed",x.dataset.b==="misturar"?misturado:repete))}
+function pintarTempo(){if(!$("somRegua"))return;const d=som.duration;$("somAgora").textContent=relogioSom(som.currentTime);$("somTotal").textContent=relogioSom(d);if(document.activeElement!==$("somRegua")||!$("somRegua").matches(":active"))$("somRegua").value=d?1000*som.currentTime/d:0}
+function marcarFaixa(){const p=tocando[faixaAtual]?.p;document.querySelectorAll(".faixa").forEach(x=>{x.dataset.p===p?x.setAttribute("aria-current","true"):x.removeAttribute("aria-current")})}
+function pararMusica(){faixaAtual=-1;tocando=[];if(som){som.pause();som.removeAttribute("src");som.load()}$("tocador").hidden=true;document.documentElement.classList.remove("comsom");marcarFaixa()}
+
+/* ---------- desenhos dos temas: troca as pecas pelas imagens do dono ---------- */
+let provaTema=null,prova={},pecasAgora="{}",temaDesenho="";const ORIGINAL={};
+const NOME_PECA={arvore:"Árvore de Natal",boneco:"Boneco de neve",presentes:"Presentes",rena:"Rena",bengala:"Bengala doce",gingerbread:"Biscoito",presente1:"Presente",casinha:"Casinha",meia:"Meia",relogio:"Relógio",baloesano:"Ano em balões",tacas:"Taças",garrafa:"Garrafa",chapeufesta:"Chapéu de festa",foguete:"Foguete",lanterna:"Lanterna",globo:"Globo de luz",passista:"Passista",mascara:"Máscara",trio:"Trio elétrico",surdo:"Surdo",trombone:"Trombone",pandeiro:"Pandeiro",arlequim:"Arlequim",sombrinha:"Sombrinha",serpentina:"Serpentina",coelhinho:"Coelhinho",cesta:"Cesta",ovochoco:"Ovo de chocolate",pintinho:"Pintinho",tulipas:"Tulipas",ovos:"Ovos",cenoura:"Cenoura",cogumelo:"Cogumelo",ovo:"Ovo",vaso:"Vaso de flores",buque:"Buquê",bolo:"Bolo",xicara:"Xícara",regador:"Regador",borboleta:"Borboleta",carta:"Carta",urso:"Urso",coracoes:"Balões de coração",bombons:"Bombons",rosa:"Rosa",anel:"Anel",flecha:"Coração flechado",fogueira:"Fogueira",barraca:"Barraca",caipira:"Caipira",sanfona:"Sanfona",macas:"Maçãs do amor",milho:"Milho",balaojunino:"Balão junino",arcoiris:"Arco-íris",unicornio:"Unicórnio",cartaz:"Cartaz",bolas6:"Balões",leque:"Leque",coracaoarco:"Coração arco-íris",bota:"Bota",bandeira:"Bandeira",bandeiratrans:"Bandeira trans",churrasqueira:"Churrasqueira",carro:"Carro",trofeu:"Troféu",caneca:"Caneca",bigode:"Bigode",bola:"Bola",ferramentas:"Ferramentas",camisa:"Camisa",pesca:"Pesca",ipe:"Ipê",brasil:"Bandeira do Brasil",tucano:"Tucano",capivara:"Capivara",arara:"Arara",tambor:"Tambor",pipa:"Pipa",castelinho:"Castelinho",robo:"Robô",baloes:"Balões",trem:"Trem",sorvete:"Sorvete",piao:"Pião",blocos:"Blocos",pirulito:"Pirulito",casarao:"Casarão",bruxinha:"Bruxinha",abobora:"Abóbora",gato:"Gato",pocao:"Poção",caldeirao:"Caldeirão",caveira:"Caveira",fantasma:"Fantasma",velas:"Velas",arvoreseca:"Árvore seca",lapide:"Lápide",turbante:"Turbante",baoba:"Baobá",atabaque:"Atabaque",punho:"Punho",girassol:"Girassol",berimbau:"Berimbau",pilao:"Pilão",palmeira:"Palmeira",flamingo:"Flamingo",guardasol:"Guarda-sol",casteloareia:"Castelo de areia",coco:"Coco",caranguejo:"Caranguejo",oculos:"Óculos",prancha:"Prancha",estrelamar:"Estrela-do-mar"};
+const pecasDoTema=t=>{const x=EN.T[t];return[...new Set([...x.ilustra,...x.topo,...x.chao,...(x.miudo||[])])]};
+function porPeca(n,r,url){ORIGINAL[n]??=[...EN.P[n]];const h=ORIGINAL[n][1],w=h*r;EN.P[n]=[w,h,`<image href="${url}" x="${(-w/2).toFixed(1)}" y="${-h}" width="${w.toFixed(1)}" height="${h}" preserveAspectRatio="xMidYMax meet"/>`]}
+function montarPecas(){for(const n in ORIGINAL)EN.P[n]=[...ORIGINAL[n]];for(const[n,p]of Object.entries(JSON.parse(pecasAgora)))if(EN.P[n])porPeca(n,p.r,p.url);for(const n in prova)porPeca(n,prova[n].r,prova[n].url)}
+function redesenharTema(){vestido="";document.querySelectorAll("[data-enf]").forEach(x=>{if(x!==document.documentElement)delete x.dataset.enf});if(V.cores)aplicar(V);if(!$("login").hidden)pintarLogin()}
+let pecasChave="{}";
+function aplicarPecas(e){const k=JSON.stringify(e.pecas||{});const com={};for(const[n,p]of Object.entries(e.pecas||{}))com[n]={r:p.r,url:`/peca?n=${n}&v=${p.v}&b=${e.pecaB}`.replaceAll("&","&amp;")};pecasAgora=JSON.stringify(com);if(k===pecasChave&&!e.forca){montarPecas();return}pecasChave=k;montarPecas();redesenharTema()}
+const miniPeca=(p,cls="peca")=>{const[w,h,d]=p,m=6;return svg(cls,`${-w/2-m} ${-h-m} ${w+2*m} ${h+2*m}`,d)};
+function abaDesenhos(){
+ if(!EPOCAS[temaDesenho])temaDesenho=provaTema||epocaAtual()||"natal";const guardadas=E.pecas||{},um=n=>{const i=el("input",{type:"file",accept:"image/*",hidden:true,onchange:e=>{const f=[...e.target.files];e.target.value="";if(f.length)provarDesenhos([[n,f[0]]])}});
+  const meu=!!guardadas[n],teste=!!prova[n];return el("div.vidro.cartaPeca",{},miniPeca(EN.P[n]),el("b",{},NOME_PECA[n]||n),el("small",{},teste?"Testando":meu?"Seu desenho":"Original"),i,
+   el("div.acoes",{},el("button.botao",{onclick:()=>i.click(),"aria-label":"Trocar "+(NOME_PECA[n]||n)},"Trocar"),el("button.botao.leve",{title:"Baixar modelo","aria-label":"Baixar modelo de "+(NOME_PECA[n]||n),onclick:()=>tentar(()=>baixarModelo(n))},ic("baixar")),meu&&!teste&&el("button.botao.leve",{title:"Voltar ao original","aria-label":"Voltar ao original: "+(NOME_PECA[n]||n),onclick:async()=>{if(await tentar(()=>api("peca",{acao:"tirar",nome:n}),"Voltou ao original.")){await atualizar();verAjustes()}}},ic("volta"))))};
+ const varios=el("input",{type:"file",accept:"image/*",multiple:true,hidden:true,onchange:e=>{const fs=[...e.target.files];e.target.value="";const limpa=t=>semAcento(t.replace(/\.[^.]+$/,"")).replace(/\(\d+\)|[^a-z0-9]/g,""),ns=pecasDoTema(temaDesenho),todos=Object.keys(NOME_PECA),acha=f=>{const k=limpa(f.name),ig=n=>n===k||limpa(NOME_PECA[n]||"")===k;return ns.find(ig)||todos.find(ig)},l=fs.map(f=>[acha(f),f]),fora=l.filter(x=>!x[0]).map(x=>x[1].name);if(fora.length)avisar("Não reconheci pelo nome: "+fora.slice(0,3).join(", "));const bons=l.filter(x=>x[0]);if(bons.length)provarDesenhos(bons)}});
+ return[el("div.vidro.quadro",{style:{marginBottom:"16px"}},el("div.opcoes",{},opcao("Tema",grupo(temaDesenho,Object.entries(EPOCAS).map(([k,x])=>[k,x.nome,x.ponto]),k=>{temaDesenho=k;verAjustes()})),
+   el("p.sub",{},"Baixa o modelo, redesenha por cima e envia de volta. Nada muda pros outros até você testar e salvar. Usa PNG com fundo transparente. A base do desenho encosta no chão."),
+   el("div.temas",{},varios,el("button.botao",{onclick:()=>varios.click(),title:"Os arquivos precisam ter o mesmo nome dos modelos"},ic("enviar"),"Enviar vários de uma vez"),Object.keys(guardadas).length>0&&el("button.botao.leve",{onclick:()=>formulario("Voltar todos ao original?",[el("p",{},"Os seus desenhos de todos os temas saem do MV OS. Guarda uma cópia deles antes.")],"Voltar todos",async()=>{await api("peca",{acao:"tirar-todas"});await atualizar();verAjustes()},true)},"Voltar todos ao original")))),
+  el("div.pecas",{},pecasDoTema(temaDesenho).map(um))]}
+async function baixarModelo(n){
+ const s=miniPeca(ORIGINAL[n]||EN.P[n]),[w,h]=ORIGINAL[n]||EN.P[n],k=1024/Math.max(w,h);s.setAttribute("xmlns","http://www.w3.org/2000/svg");s.setAttribute("width",Math.round((w+12)*k));s.setAttribute("height",Math.round((h+12)*k));
+ const u=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(s)],{type:"image/svg+xml"})),im=new Image();await new Promise((ok,no)=>{im.onload=ok;im.onerror=()=>no(new Error("O modelo não ficou pronto. Tenta de novo."));im.src=u});
+ const c=el("canvas",{width:im.width,height:im.height});c.getContext("2d").drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);const b=await new Promise(r=>c.toBlob(r,"image/png")),a=el("a",{href:URL.createObjectURL(b),download:n+".png"});a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+/* corta a sobra transparente em volta e diminui, pra o desenho encostar no chao e nao pesar */
+async function prepararDesenho(f){
+ let im;const u=URL.createObjectURL(f);try{im=new Image();await new Promise((ok,no)=>{im.onload=ok;im.onerror=no;im.src=u})}catch{throw new Error(f.name+" não abriu. Tenta um PNG.")}finally{setTimeout(()=>URL.revokeObjectURL(u),3000)}
+ const L=im.naturalWidth||512,A=im.naturalHeight||512,k=Math.min(1,1200/Math.max(L,A)),c=el("canvas",{width:Math.max(1,Math.round(L*k)),height:Math.max(1,Math.round(A*k))}),x=c.getContext("2d",{willReadFrequently:true});x.drawImage(im,0,0,c.width,c.height);
+ const d=x.getImageData(0,0,c.width,c.height).data,W=c.width,H=c.height;let x0=W,y0=H,x1=-1,y1=-1,opaco=0;for(let y=0;y<H;y++)for(let q=0;q<W;q++){const a=d[(y*W+q)*4+3];if(a>250)opaco++;if(a>12){if(q<x0)x0=q;if(q>x1)x1=q;if(y<y0)y0=y;if(y>y1)y1=y}}
+ if(x1<0)throw new Error(f.name+" está vazio.");const w=x1-x0+1,h=y1-y0+1,r=w/h;if(r<.2||r>5)throw new Error(f.name+" é comprido demais. Deixa o desenho mais quadrado.");
+ const z=Math.min(1,640/Math.max(w,h)),s=el("canvas",{width:Math.max(1,Math.round(w*z)),height:Math.max(1,Math.round(h*z))}),g=s.getContext("2d");g.imageSmoothingQuality="high";g.drawImage(c,x0,y0,w,h,0,0,s.width,s.height);
+ return{r:+r.toFixed(4),blob:await new Promise(q=>s.toBlob(q,"image/png")),fundo:opaco>W*H*.985}}
+async function provarDesenhos(l){await tentar(async()=>{
+ let fundo=false;for(const[n,f]of l){const p=await prepararDesenho(f);if(prova[n])URL.revokeObjectURL(prova[n].url);prova[n]={...p,url:URL.createObjectURL(p.blob)};fundo||=p.fundo}
+ provaTema=pecasDoTema(temaDesenho).includes(l[0][0])?temaDesenho:Object.keys(EPOCAS).find(t=>pecasDoTema(t).includes(l[0][0]));temaDesenho=provaTema;montarPecas();redesenharTema();barraProva(fundo);if(vista==="ajustes")await verAjustes()})}
+function barraProva(fundo){const q=Object.keys(prova).length,b=el("button.botao.forte",{onclick:salvarProva},"Ficou bom, salvar");
+ $("prova").replaceChildren(el("div",{},el("b",{},`Testando ${plural(q,"desenho","desenhos")}`),el("small",{},fundo?"Esse arquivo não tem fundo transparente, então vai aparecer um quadrado em volta.":"Só você vê, e só neste aparelho, até salvar.")),el("div.acoes",{},vista!=="inicio"&&el("a.botao",{href:"#inicio",onclick:()=>setTimeout(()=>barraProva(fundo),60)},"Ver na tela inicial"),el("button.botao",{onclick:()=>{descartarProva();avisar("Descartado. Continua como estava.");if(vista==="ajustes")verAjustes()}},"Descartar"),b));$("prova").hidden=false;document.documentElement.classList.add("provando")}
+function limparProva(){for(const n in prova)URL.revokeObjectURL(prova[n].url);prova={};provaTema=null;$("prova").hidden=true;document.documentElement.classList.remove("provando")}
+function descartarProva(){if(!Object.keys(prova).length)return;limparProva();montarPecas();redesenharTema()}
+async function salvarProva(e){const b=e.currentTarget;b.disabled=true;const ok=await tentar(async()=>{for(const[n,p]of Object.entries(prova)){const r=await fetch(`/api/peca?n=${n}&r=${p.r}`,{method:"PUT",headers:{"X-Liquid":sessao||""},body:p.blob}),j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.erro||"Não salvou. Tenta de novo.")}},"Desenhos salvos. Agora aparecem em todos os aparelhos.");
+ if(!ok){b.disabled=false;return}const x=await api("estado");limparProva();pecasChave="";chegou(x);pintar();if(vista==="ajustes")verAjustes()}
+
+/* ---------- rotinas ---------- */
+const DIAS=["seg","ter","qua","qui","sex","sáb","dom"],OQUE={app:"Reiniciar um app",servico:"Reiniciar um serviço",imagens:"Limpar sobras do Docker",lixeira:"Apagar o que está há mais de 30 dias na lixeira"};
+const nomeRotina=r=>r.acao==="app"||r.acao==="servico"?"Reiniciar "+(r.nome||r.alvo):OQUE[r.acao];
+const diasTexto=d=>d.length===7?"todo dia":d.join()==="0,1,2,3,4"?"de segunda a sexta":d.join()==="5,6"?"no fim de semana":d.map(x=>DIAS[x]).join(", ");
+function novaRotina(){
+ const alvos=[...E.servicos.filter(s=>s.reinicia).map(s=>["servico",s.id,s.nome]),...E.apps.map(a=>["app",a.id,a.nome])];
+ const ops=[...alvos.map(a=>[a[0]+"|"+a[1],"Reiniciar "+a[2],a[2]]),["imagens|",OQUE.imagens,""],["lixeira|",OQUE.lixeira,""]],q=el("select",{},ops.map(o=>el("option",{value:o[0]},o[1]))),h=campo("Que horas",{type:"time",value:"05:00",required:true});
+ let dias=[0,1,2,3,4,5,6];const ds=el("div.temas"),pinta=()=>ds.replaceChildren(...DIAS.map((n,i)=>el("button.botao",{type:"button","aria-pressed":dias.includes(i),onclick:()=>{dias=dias.includes(i)?dias.filter(x=>x!==i):[...dias,i].sort();pinta()}},n)));pinta();
+ const nota=el("p.sub"),avisa=()=>nota.textContent=q.value==="servico|crafty"?"Atenção: quem estiver no Minecraft nessa hora vai cair.":"";q.onchange=avisa;avisa();
+ formulario("Nova rotina",[el("label",{},"O que fazer",q),nota,h,el("div",{style:{display:"grid",gap:"8px"}},"Quais dias",ds)],"Criar rotina",async()=>{const o=ops.find(o=>o[0]===q.value),[oque,alvo]=q.value.split("|");await api("rotinas",{acao:"criar",oque,alvo,nome:o[2],hora:h.campo.value.slice(0,5),dias,fuso:Intl.DateTimeFormat().resolvedOptions().timeZone});await verAjustes()})}
+async function abaRotinas(){const l=(await api("rotinas")).rotinas;
+ const faz=(d,ok)=>async e=>{e.currentTarget.disabled=true;await tentar(()=>api("rotinas",d),ok);verAjustes()};
+ return[el("div.quadros",{},bloco("Rotinas",el("button.botao.forte",{onclick:novaRotina},ic("mais"),"Nova rotina"),l.length?el("div",{},l.map(r=>el("div.item.rotina",{},el("input",{type:"checkbox",checked:r.ligada,"aria-label":"Ligar "+nomeRotina(r),onchange:e=>faz({acao:"ligar",id:r.id,ligada:e.target.checked})({currentTarget:e.target})}),el("div.nome",{},nomeRotina(r),el("small",{},`Às ${r.hora}, ${diasTexto(r.dias)}`),r.quando&&el("small"+(r.ok?"":".erro"),{},`Última vez ${haQuanto(r.quando)}: ${r.texto}`)),el("div.acoes",{},el("button.botao",{onclick:faz({acao:"agora",id:r.id}),"aria-label":"Fazer agora: "+nomeRotina(r)},"Fazer agora"),el("button.botao.leve",{"aria-label":"Apagar rotina "+nomeRotina(r),onclick:faz({acao:"apagar",id:r.id},"Rotina apagada.")},ic("lixo")))))):
+   el("div.convite",{},ic("relogio"),el("p",{},"O servidor faz sozinho o que você marcar, na hora que você escolher, mesmo com o painel fechado."))),
+  bloco("Ideias",null,el("ul.pontos",{},["Reiniciar o Crafty de madrugada, se o Minecraft vai ficando lento com os dias.","Limpar as sobras do Docker no domingo, pra ganhar espaço no SSD.","Esvaziar da lixeira só o que já está lá há mais de 30 dias."].map(x=>el("li",{},x)))))]}
+
+/* ---------- relatorio e voltar versao ---------- */
+function blocoProblema(){return bloco("Algo deu errado?",null,el("div.pilhaf",{},el("p",{},"Confere o servidor inteiro e monta um texto pronto pra você colar numa conversa com o Claude. Não leva senha nem seus arquivos."),el("div",{},el("button.botao.forte",{onclick:relatorio},"Fazer relatório"))))}
+async function copiarTexto(t,area){try{await navigator.clipboard.writeText(t);return true}catch{area.hidden=false;area.focus();area.select();try{return document.execCommand("copy")}catch{return false}}}
+async function relatorio(){abrir(true,el("div.corpo",{},el("h2",{},"Conferindo o servidor…"),el("div.barra.viva",{},el("i",{style:{width:"60%"}}))));const r=await tentar(()=>api("diagnostico"));if(!r)return fechar();if(!$("caixa").open)return;
+ const ruins=r.itens.filter(i=>i.ok===false).length,area=el("textarea.editor.relato",{readOnly:true,"aria-label":"Texto do relatório"});area.value="Meu MV OS está com um problema. O código fica em https://github.com/"+(E.atualizacao.repo||"rickelmimiguel7-afk/mv-os")+" (lê o GUIA.md primeiro).\nO que aconteceu: \n\n"+r.texto;
+ abrir(true,el("div.corpo",{},el("h2",{},ruins?plural(ruins,"problema encontrado","problemas encontrados"):"Nenhum problema encontrado"),el("div.checagem",{},r.itens.map(i=>el("div",{},el("i.ponto"+(i.ok?".ok":i.ok===null?".neutro":"")),el("span",{},i.nome),el("small",{},i.info)))),area,
+  el("div.acoes",{},cancelar("Fechar"),el("button.botao.forte",{onclick:async()=>avisar(await copiarTexto(area.value,area)?"Copiado. Cola na conversa e conta o que aconteceu.":"Segura o texto e escolhe Copiar.")},"Copiar relatório"))))}
+function blocoVoltar(){return bloco("Versão anterior",null,el("div.pilhaf",{},el("p",{},`A ${E.anterior} está guardada no servidor. Se uma atualização der problema, você volta pra ela daqui.`),el("div",{},el("button.botao",{onclick:()=>formulario(`Voltar pra versão ${E.anterior}?`,[el("p",{},"O painel sai do ar por uns segundos. O Minecraft, os apps e seus arquivos continuam como estão."),el("p.sub",{},"O “Atualizar sozinho” desliga, senão a versão nova se instalaria de novo. Pra voltar pra nova, liga ele outra vez.")],"Voltar versão",async()=>{await api("atualizar",{acao:"voltar"});avisar("Voltando. A página recarrega sozinha.")})},`Voltar pra ${E.anterior}`))))}
+
+document.addEventListener("DOMContentLoaded",()=>{$("lupa").replaceChildren(ic("lupa"),el("span",{},"Buscar"),el("kbd",{},/Mac|iP/.test(navigator.platform)?"⌘ K":"Ctrl K"));$("lupa").onclick=buscaRapida});
+FIM_MVOS_ARQUIVO
 cat > "$PASTA/app.js" <<'FIM_MVOS_ARQUIVO'
 "use strict";
 const $=id=>document.getElementById(id);
@@ -3461,6 +4066,7 @@ const D={
  recarregar:'<path d="M19.500 12a7.500 7.500 0 1 1-2.300-5.400M19.500 4v4h-4"/>',cheia:'<path d="M4.500 9V4.500H9M15 4.500h4.500V9M19.500 15v4.500H15M9 19.500H4.500V15"/>',fora:'<path d="M13.500 4.500h6v6M19.500 4.500 11 13M17 14v4.500a1 1 0 0 1-1 1H5.500a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1H10"/>',volta:'<path d="M19 12H5.500M11 6l-6 6 6 6"/>',fechar:'<path d="m6.500 6.500 11 11M17.500 6.500l-11 11"/>',
  pontos:'<path d="M12 5.500h.01M12 12h.01M12 18.500h.01" stroke-width="2.800"/>',menu:'<path d="M4.500 7h15M4.500 12h15M4.500 17h15"/>',baixar:'<path d="M12 4.500v11M7.500 11.500 12 16l4.500-4.500M5 19.500h14"/>',elo:'<path d="M10 14a4 4 0 0 0 5.700 0l3-3A4 4 0 0 0 13 5.300l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1"/>',caixote:'<path d="M4 8h16v11.500H4ZM3 4.500h18V8H3ZM10 12h4"/>',certo:'<path d="m5 12.500 4.500 4.500L19 7.500"/>',
  seta:'<path d="m9 6 6 6-6 6"/>',escudo:'<path d="M12 3.500 19 6v5.500c0 4.500-3 7.500-7 9-4-1.500-7-4.500-7-9V6ZM9 12l2.200 2.200L15.500 10"/>',cpu:'<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3.500V7M14 3.500V7M10 17v3.500M14 17v3.500M3.500 10H7M3.500 14H7M17 10h3.500M17 14h3.500"/>',ram:'<rect x="3.500" y="7.500" width="17" height="9" rx="1.500"/><path d="M7.500 10.500v3M12 10.500v3M16.500 10.500v3M6 16.500V19M12 16.500V19M18 16.500V19"/>',rede:'<path d="M8 19V6M4.500 9.500 8 6l3.500 3.500M16 5v13M12.500 14.500 16 18l3.500-3.500"/>',relogio:'<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>',pessoa:'<circle cx="12" cy="8.500" r="3.500"/><path d="M5 19.500c.500-3.500 3.500-5 7-5s6.500 1.500 7 5"/>',energia:'<path d="M12 4v8M7.500 6.800a7.500 7.500 0 1 0 9 0"/>',pincel:'<path d="M12 3.500a8.500 8.500 0 1 0 0 17c1.500 0 2-1 1.500-2-.700-1.500.200-2.700 1.800-2.700H17a3.500 3.500 0 0 0 3.500-3.500c0-5-4-8.800-8.500-8.800ZM8 11h.01M11 7.500h.01M15.500 8.500h.01"/>',grade:'<rect x="4" y="4" width="7" height="7" rx="1.500"/><rect x="13" y="4" width="7" height="7" rx="1.500"/><rect x="4" y="13" width="7" height="7" rx="1.500"/><rect x="13" y="13" width="7" height="7" rx="1.500"/>',lista:'<path d="M8.500 6.500H20M8.500 12H20M8.500 17.500H20M4.500 6.500h.01M4.500 12h.01M4.500 17.500h.01"/>',
+ lupa:'<circle cx="10.500" cy="10.500" r="6"/><path d="m15 15 5 5"/>',notas:'<path d="M5 4.500h14V14l-5.500 5.500H5ZM19 14h-5.500v5.500M8.500 9h7M8.500 12.500h4"/>',sino:'<path d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 1.500h-15ZM10 20.500h4"/>',alfinete:'<path d="M9 4.500h6l-1 5.500 3 3v1.500H7V13l3-3ZM12 14.500V20"/>',tocar:'<path d="m8 5.500 10.500 6.500L8 18.500Z"/>',pausa:'<path d="M8.500 6v12M15.500 6v12" stroke-width="2.600"/>',proxima:'<path d="m6 6 8.500 6L6 18ZM17.500 6v12"/>',anterior:'<path d="m18 6-8.500 6 8.500 6ZM6.500 6v12"/>',misturar:'<path d="M4 7h3.500l8 10H20M4 17h3.500l2-2.500M13.500 9.500l2-2.500H20M17.500 4.500 20 7l-2.500 2.500M17.500 14.500 20 17l-2.500 2.500"/>',repetir:'<path d="M5 11V9.500a3 3 0 0 1 3-3h11M16.500 4 19 6.500 16.500 9M19 13v1.500a3 3 0 0 1-3 3H5M7.500 20 5 17.500 7.500 15"/>',
  lapis:'<path d="m5 19 1-4L16 5l3 3L9 18ZM14 7l3 3"/>',chave:'<path d="M14.500 6.500a4 4 0 0 0-5 5L4 17l3 3 5.500-5.500a4 4 0 0 0 5-5L15 12l-3-3Z"/>',pulso:'<path d="M3 12h4l2.500-6 4.500 12 2.500-6H21"/>'};
 D.filme=D["Vídeos"];D.nota=D["Músicas"];D.papel=D.Documentos;D.Pasta=D.pasta;
 function ic(n){const t=document.createElement("template");t.innerHTML=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${D[n]||D.cubo}</svg>`;return t.content.firstChild}
@@ -3492,7 +4098,7 @@ function epocaDe(d){
  const y=d.getFullYear(),m=d.getMonth()+1,x=d.getDate(),k=m*100+x,pas=Math.round((new Date(y,m-1,x)-pascoa(y))/864e5),mae=domingo2(y,5),pai=domingo2(y,8);
  return k>=1201&&k<=1226?"natal":k>=1227||k<=106?"anonovo":pas>=-52&&pas<=-46?"carnaval":pas>=-7&&pas<=0?"pascoa":m===5&&x>mae-7&&x<=mae?"maes":k>=608&&k<=612?"namorados":k===628?"orgulho":k>=613&&k<=630?"junina":m===8&&x>pai-7&&x<=pai?"pais":k>=905&&k<=907?"independencia":k>=1008&&k<=1012?"criancas":k>=1024&&k<=1031?"bruxas":k>=1118&&k<=1120?"consciencia":null}
 const epocaDoDia=()=>epocaDe(new Date());
-const epocaAtual=()=>V.epoca==="desligado"?null:EPOCAS[V.epoca]?V.epoca:epocaDoDia();
+const epocaAtual=()=>provaTema?provaTema:V.epoca==="desligado"?null:EPOCAS[V.epoca]?V.epoca:epocaDoDia();
 const clarear=(c,q)=>"#"+[1,3,5].map(i=>{const n=parseInt(c.slice(i,i+2),16);return Math.round(n+(255-n)*q).toString(16).padStart(2,"0")}).join("");
 let epoca=null,vestido="null|null";
 const svg=(cls,caixa,dentro,extra="")=>{const t=document.createElement("template");t.innerHTML=`<svg class="${cls}" viewBox="${caixa}" aria-hidden="true" ${extra}>${dentro}</svg>`;return t.content.firstChild};
@@ -3657,8 +4263,10 @@ const tentar=async(f,ok)=>{try{const r=await f();if(ok)avisar(ok);return r??true
 /* caixas de dialogo */
 const caixa=$("caixa");
 function abrir(larga,...f){caixa.className=larga?"larga":"";caixa.replaceChildren(...f);caixa.classList.toggle("foto",!!caixa.querySelector("#visor"));if(!caixa.open)caixa.showModal()}
-const fechar=()=>caixa.close();
-caixa.onclose=()=>{caixa.replaceChildren();caixa.oncancel=caixa.onkeydown=caixa.ontouchstart=caixa.ontouchend=null};
+const soltar=()=>caixa.oncancel=caixa.onkeydown=caixa.ontouchstart=caixa.ontouchend=null;
+const fechar=()=>{soltar();caixa.close()};
+// o aviso de fechou chega depois: se outra janela ja abriu no lugar, nao limpa
+caixa.onclose=()=>{if(caixa.open)return;caixa.replaceChildren();soltar()};
 caixa.onclick=e=>{if(e.target===caixa&&!caixa.querySelector(".editor"))fechar()};
 const cancelar=(t="Cancelar")=>el("button.botao",{type:"button",onclick:fechar},t);
 function formulario(titulo,campos,botao,enviar,perigo){
@@ -3668,19 +4276,20 @@ function formulario(titulo,campos,botao,enviar,perigo){
 const campo=(rot,p={})=>{const i=el(p.linhas?"textarea":"input",p.linhas?{rows:p.linhas,...p}:p);const l=el("label",{},rot,i);l.campo=i;return l};
 
 /* navegacao */
-const SECOES=[["inicio","Início","inicio"],["arquivos","Arquivos","pasta"],["fotos","Fotos","Fotos"],["apps","Apps","loja"],["monitor","Monitor","pulso"],["ajustes","Ajustes","ajustes"]];
+const SECOES=[["inicio","Início","inicio"],["arquivos","Arquivos","pasta"],["fotos","Fotos","Fotos"],["musicas","Músicas","Músicas"],["notas","Notas","notas"],["apps","Apps","loja"],["monitor","Monitor","pulso"],["ajustes","Ajustes","ajustes"]];
+const NO_MAIS=["musicas","notas","monitor","ajustes"];
 const SO_DONO=["apps","monitor"],membro=()=>!!E?.conta;
-function montarMenu(){$("secoes").replaceChildren(...SECOES.filter(s=>!membro()||!SO_DONO.includes(s[0])).map(([k,n,i])=>el("a"+(!membro()&&(k==="monitor"||k==="ajustes")?".sogrande":""),{href:"#"+k,"data-k":k},ic(i),n)),membro()?"":el("button",{id:"mais",onclick:abrirMais},ic("menu"),"Mais"))}
+function montarMenu(){$("secoes").replaceChildren(...SECOES.filter(s=>!membro()||!SO_DONO.includes(s[0])).map(([k,n,i])=>el("a"+(!membro()&&NO_MAIS.includes(k)?".sogrande":""),{href:"#"+k,"data-k":k},ic(i),n)),membro()?"":el("button",{id:"mais",onclick:abrirMais},ic("menu"),"Mais"))}
 function abrirMais(){const l=(h,i,n,cor)=>el("a",{href:h,onclick:fechar},cor?el("span.lad",{style:{background:cor}},ic(i)):ic(i),n);
- abrir(false,el("div.corpo",{},el("h2",{},V.nome),el("div.folha",{},l("#monitor","pulso","Monitor"),l("#ajustes","ajustes","Ajustes"+(E.atualizacao.tem?" (tem atualização)":"")),janelas.length>0&&el("p.sub",{},"Apps abertos"),janelas.map(j=>l("#abrir/"+j.id,j.icone,j.nome,j.cor||"#4a5a63"))),el("p.sub",{},`${tam(E.disco.total-E.disco.usado)} livres · versão ${E.versao}`),el("div.acoes",{},cancelar("Fechar"))))}
+ abrir(false,el("div.corpo",{},el("h2",{},V.nome),el("div.folha",{},el("button",{onclick:()=>{fechar();buscaRapida()}},ic("lupa"),"Buscar"),l("#musicas","Músicas","Músicas"),l("#notas","notas","Notas"),l("#monitor","pulso","Monitor"),l("#ajustes","ajustes","Ajustes"+(E.atualizacao.tem?" (tem atualização)":"")),janelas.length>0&&el("p.sub",{},"Apps abertos"),janelas.map(j=>l("#abrir/"+j.id,j.icone,j.nome,j.cor||"#4a5a63"))),el("p.sub",{},`${tam(E.disco.total-E.disco.usado)} livres · versão ${E.versao}`),el("div.acoes",{},cancelar("Fechar"))))}
 const rota=()=>{const[k,...r]=location.hash.slice(1).split("/");if(k==="abrir")return["abrir",r[0]||""];return[SECOES.some(s=>s[0]===k)&&!(membro()&&SO_DONO.includes(k))?k:"inicio",r.map(x=>{try{return decodeURIComponent(x)}catch{return x}}).join("/")]};
 const irPara=p=>location.hash="arquivos"+(p?"/"+p.split("/").map(encodeURIComponent).join("/"):"");
 async function mostrar(){
  if($("painel").hidden)return;const[k,r]=rota();vista=k;editando=false;document.documentElement.classList.remove("selecionando");chaves={};chegando=true;
  $("navegador").hidden=k!=="abrir";$("conteudo").hidden=k==="abrir";document.documentElement.classList.toggle("navegando",k==="abrir");if(k!=="abrir"){cheia(false);pintarAbertos()}
  document.querySelectorAll("#secoes a").forEach(a=>a.dataset.k===k?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"));
- titulo();if($("mais"))["monitor","ajustes"].includes(k)?$("mais").setAttribute("aria-current","page"):$("mais").removeAttribute("aria-current");scrollTo(0,0);
- await tentar(()=>({inicio:verInicio,abrir:()=>verJanela(r),arquivos:()=>verArquivos(r),apps:verApps,fotos:verFotos,monitor:verMonitor,ajustes:verAjustes})[k]())}
+ titulo();if($("mais"))NO_MAIS.includes(k)?$("mais").setAttribute("aria-current","page"):$("mais").removeAttribute("aria-current");scrollTo(0,0);
+ await tentar(()=>({inicio:verInicio,abrir:()=>verJanela(r),arquivos:()=>verArquivos(r),apps:verApps,fotos:verFotos,musicas:verMusicas,notas:()=>verNotas(r),monitor:verMonitor,ajustes:verAjustes})[k]())}
 window.onhashchange=mostrar;
 let guardado=null;try{guardado=JSON.parse(mem.ler("visual"))}catch{}
 aplicar(guardado||{nome:"MV OS",modo:"escuro",fundo:"mare",cores:["#0e5d66","#7d3b30","#0a3a50"],destaque:"#ffd3a0",vidro:50,escurecer:30,cantos:22,icones:"m",menu:"lado",fonte:"padrao",epoca:"auto",enfeites:"muito"});
@@ -3760,8 +4369,8 @@ const ir=(txt,h)=>el("a.vai",{href:h},txt,ic("seta"));
 const TINTA={Pasta:"#c98a3a",Fotos:"#3f8a6a","Vídeos":"#b04f43","Músicas":"#8a559c",Documentos:"#3f74ad",Outros:"#65757d"};
 const ladrilho=(i,g)=>el("span.lad"+(g?".g":""),{style:{background:TINTA[i.tipo]||TINTA.Outros}},i.tipo==="Fotos"&&!/\.svg$/i.test(i.nome)?el("img",{src:mini(i),alt:"",loading:"lazy",decoding:"async",onerror:e=>e.target.replaceWith(ic("Fotos"))}):ic(i.tipo));
 const haQuanto=s=>{const d=Date.now()/1000-s;return d<90?"agora":d<3600?`há ${Math.round(d/60)} min`:d<86400?`há ${Math.round(d/3600)} h`:d<7*86400?`há ${plural(Math.round(d/86400),"dia","dias")}`:data(s)};
-const BLOCOS={relogio:"Relógio e resumo",sistema:"Desempenho",apps:"Seus apps",servicos:"Serviços",recentes:"Arquivos recentes",espaco:"Espaço em disco",fotos:"Últimas fotos",backup:"Backup"};
-const DO_MEMBRO=["relogio","apps","recentes","espaco","fotos"];
+const BLOCOS={relogio:"Relógio e resumo",sistema:"Desempenho",apps:"Seus apps",servicos:"Serviços",notas:"Notas",recentes:"Arquivos recentes",espaco:"Espaço em disco",fotos:"Últimas fotos",backup:"Backup"};
+const DO_MEMBRO=["relogio","notas","apps","recentes","espaco","fotos"];
 function faisca(id){return el("div.faisca",{id,"aria-hidden":"true"})}
 function desenharFaisca(id,v,teto){const c=$(id);if(!c||v.length<2)return;const mx=teto||Math.max(20480,...v),W=200,A=44,p=v.map((x,i)=>(W*i/(v.length-1)).toFixed(1)+","+(A-3-(A-6)*Math.min(1,x/mx)).toFixed(1)).join(" ");
  const t=document.createElement("template");t.innerHTML=`<svg viewBox="0 0 ${W} ${A}" preserveAspectRatio="none"><polygon points="0,${A} ${p} ${W},${A}" fill="var(--luz)" opacity=".16"/><polyline points="${p}" fill="none" stroke="var(--luz)" stroke-width="1.600" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;c.replaceChildren(t.content.firstChild)}
@@ -3772,6 +4381,7 @@ function verInicio(){
   sistema:()=>el("section.medidores",{"aria-label":"Desempenho"},medida("Cpu","Processador","cpu"),medida("Ram","Memória","ram"),medida("Disco","Disco","disco"),medida("Rede","Rede","rede")),
   apps:()=>bloco("Seus apps",el("button.vai",{id:"editar",onclick:()=>{editando=!editando;pintar()}},"Organizar"),el("div.apps",{id:"apps"})),
   servicos:()=>bloco("Serviços",el("span.sub",{id:"noar"}),el("div",{id:"servicos"})),
+  notas:()=>bloco("Notas",ir("Ver todas","#notas"),el("div",{id:"blocoNotas"})),
   recentes:()=>bloco("Arquivos recentes",ir("Ver todos","#arquivos"),el("div",{id:"recentes"})),
   espaco:()=>bloco(membro()?"Seu espaço":"Espaço em disco",!membro()&&el("a.vai",{href:"#monitor",onclick:()=>abaM="espaco"},"Detalhes",ic("seta")),el("div",{id:"espaco"})),
   fotos:()=>bloco("Últimas fotos",ir("Ver galeria","#fotos"),el("div",{id:"ultimas"})),
@@ -3790,7 +4400,8 @@ async function andar(k,passo){const ks=listaApps().map(a=>a.k),vis=ks.filter(x=>
 function pintarInicio(){
  if(chaveInicio!==JSON.stringify([V.blocos,V.relogio]))return verInicio();
  if(Date.now()-casaQuando>60000)carregarCasa();
- redesenhar("alertas",E.avisos,()=>E.avisos.map(a=>el("div.alerta",{role:"status"},a)));
+ redesenhar("alertas",[E.avisos,E.notas.lembretes],()=>[...E.notas.lembretes.map(cartaoLembrete),...E.avisos.map(a=>el("div.alerta",{role:"status"},a))]);
+ pintarBlocoNotas();
  const e=E,por=(id,t)=>{if($(id)&&$(id).textContent!==t)$(id).textContent=t};
  if($("hora")){const n=new Date(),h=n.getHours(),d=n.toLocaleDateString("pt-BR",{weekday:"long",day:"numeric",month:"long"});
   por("hora",n.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}));por("data",d[0].toUpperCase()+d.slice(1));
@@ -4064,13 +4675,13 @@ async function verDiscos(abas){
  if(r.medindo){clearTimeout(verDiscos.t);verDiscos.t=setTimeout(()=>{if(vista==="monitor"&&abaM==="espaco"&&!caixa.open)tentar(()=>verDiscos(abas))},4000)}}
 
 /* ajustes */
-const ABAS=[["visual","Aparência"],["contas","Contas"],["backup","Backup"],["rede","Rede"],["sistema","Sistema"]];
+const ABAS=[["visual","Aparência"],["contas","Contas"],["backup","Backup"],["rede","Rede"],["rotinas","Rotinas"],["desenhos","Desenhos"],["sistema","Sistema"]];
 let aba="visual";
 async function verAjustes(){
  if(membro()&&!["visual","sistema"].includes(aba))aba="visual";
  const c=el("div",{id:"aba"});
  pagina(el("div.topo",{},el("h1",{},"Ajustes")),el("div.abas",{role:"tablist"},ABAS.filter(a=>!membro()||["visual","sistema"].includes(a[0])).map(([k,n])=>el("button.botao",{role:"tab","aria-selected":aba===k,onclick:()=>{aba=k;tentar(verAjustes)}},n))),c);
- c.className=nivel==="desligado"?"":"troca";const f=await({visual:abaVisual,contas:abaContas,backup:abaBackup,rede:abaRede,sistema:abaSistema})[aba]();
+ c.className=nivel==="desligado"?"":"troca";const f=await({visual:abaVisual,contas:abaContas,backup:abaBackup,rede:abaRede,rotinas:abaRotinas,desenhos:abaDesenhos,sistema:abaSistema})[aba]();
  if($("aba")===c){document.querySelector(".abas [aria-selected=true]")?.scrollIntoView({inline:"center",block:"nearest"});chaves={};c.replaceChildren(...f.flat(2).filter(Boolean));if(aba==="sistema"&&!membro())pintarAtual()}}
 const grupo=(atual,ops,ao)=>el("div.temas",{},ops.map(([k,n,cor])=>el("button.botao",{"aria-pressed":atual===k,onclick:()=>ao(k)},cor&&el("i",{style:{background:cor}}),n)));
 const opcao=(n,...f)=>el("div.opcao",{},el("span",{},n),...f);
@@ -4135,7 +4746,7 @@ function abaSistema(){
  const a=campo("Senha atual",{type:"password",required:true,autocomplete:"current-password"}),n=campo("Senha nova",{type:"password",required:true,minLength:8,autocomplete:"new-password"}),erro=el("p.erro",{role:"alert"});
  const energia=(acao,t,txt)=>()=>{const s=campo("Senha do painel",{type:"password",required:true,autocomplete:"current-password"});formulario(t,[el("p",{},txt),s],acao==="desligar"?"Desligar":"Reiniciar",async()=>{await api("energia",{acao,senha:s.campo.value});avisar(acao==="desligar"?"Desligando o servidor.":"Reiniciando. Volta em alguns minutos.")},true)};
  const ficha=l=>el("dl.fatos",{},l.map(([k,v])=>[el("dt",{},k),el("dd",{},v)]).flat());
- return[el("div.quadros",{},!membro()&&bloco("Atualizações",null,el("div.pilhaf",{id:"atual"})),
+ return[el("div.quadros",{},!membro()&&bloco("Atualizações",null,el("div.pilhaf",{id:"atual"})),!membro()&&blocoProblema(),!membro()&&E.anterior&&blocoVoltar(),
   bloco(membro()?"Sua conta":"Sobre o servidor",null,ficha(membro()?[["Conta",E.conta],["Usado",tam(E.cota.usado)],["Limite",E.cota.limite?tam(E.cota.limite):"Sem limite"],["Versão","MV OS "+E.versao]]:
    [["Nome",E.host],["Versão","MV OS "+E.versao],["Ligado há",tempo(E.ligado)],["Processador",plural(E.nucleos,"núcleo","núcleos")],["Memória",tam(E.ram.total)],["Disco",tam(E.disco.total)],["Endereço",location.host]])),
   bloco("Trocar a senha",null,el("form.pilhaf",{onsubmit:async e=>{e.preventDefault();erro.textContent="";try{await api("senha",{atual:a.campo.value,nova:n.campo.value});e.target.reset();avisar("Senha trocada. Os outros aparelhos vão ter que entrar de novo.")}catch(x){erro.textContent=x.message}}},a,n,erro,el("button.botao.forte",{},"Trocar senha"))),
@@ -4192,9 +4803,9 @@ setInterval(vigiar,4000);document.addEventListener("visibilitychange",vigiar);
 function pintarPe(){const u=membro()?E.cota.usado:E.disco.usado,t=membro()?E.cota.limite:E.disco.total;
  if(!$("peNome"))$("maquina").replaceChildren(el("div.pe",{},el("div.linha",{},el("span",{},"Espaço"),el("span",{id:"pePct"})),el("div.barra",{},el("i",{id:"peBarra"})),el("small",{id:"peLivre"})),el("p",{id:"peNome"}));
  const p=t?100*u/t:0;$("pePct").textContent=t?Math.round(p)+"%":"";$("peBarra").style.width=Math.min(100,p)+"%";$("peBarra").parentNode.hidden=!t;$("peLivre").textContent=t?tam(Math.max(0,t-u))+" livres":tam(u)+" usados";$("peNome").textContent=`${E.conta||E.host} · versão ${E.versao}`}
-function pintar(){if(!E||$("painel").hidden)return;pintarPe();pintarTarefa();if(vista==="inicio"&&$("casa"))pintarInicio();if(vista==="apps"&&$("loja"))pintarApps();if(vista==="ajustes"&&$("atual"))pintarAtual();vestirBlocos();
+function pintar(){if(!E||$("painel").hidden)return;avisarLembretes();pintarPe();pintarTarefa();if(vista==="inicio"&&$("casa"))pintarInicio();if(vista==="apps"&&$("loja"))pintarApps();if(vista==="ajustes"&&$("atual"))pintarAtual();vestirBlocos();
  if(membro())return;const a=document.querySelector("#secoes [data-k=ajustes]");a.classList.toggle("novo",E.atualizacao.tem);$("mais")?.classList.toggle("novo",E.atualizacao.tem);E.atualizacao.tem?a.setAttribute("aria-label","Ajustes, tem atualização"):a.removeAttribute("aria-label")}
-function chegou(e){const troca=!E||E.conta!==e.conta;E=e;lembrar(e);if(troca)montarMenu();const v=JSON.stringify(e.visual),mexendo=document.activeElement?.type==="range";if(!mexendo&&(v!==JSON.stringify(V)||e.papel.split("&")[0]!==papelUrl.split("&")[0]))aplicar(e.visual,e.papel)}
+function chegou(e){const troca=!E||E.conta!==e.conta;E=e;aplicarPecas(e);lembrar(e);if(troca)montarMenu();const v=JSON.stringify(e.visual),mexendo=document.activeElement?.type==="range";if(!mexendo&&(v!==JSON.stringify(V)||e.papel.split("&")[0]!==papelUrl.split("&")[0]))aplicar(e.visual,e.papel)}
 async function atualizar(){chegou(await api("estado"));pintar()}
 /* porta de entrada: quem ja entrou neste navegador ve o proprio perfil e so aperta Entrar. A senha nunca fica guardada aqui, so a sessao */
 let perfil=null,fotoUrl="",porta="outra",buscandoFoto=false;try{perfil=JSON.parse(mem.ler("perfil"))}catch{}
@@ -4228,7 +4839,7 @@ function pintarLogin(){
  if(epoca&&V.enfeites!=="pouco"){$("cara").append(coroa());const c=EPOCAS[epoca].chapeu;if(c)$("cara").append(svg("gorro","0 0 24 20",CHAPEUS[c]))}
  vestirBlocos()}
 function mostrarLogin(p){porta=p;$("painel").hidden=true;$("login").hidden=false;$("erroLogin").textContent="";$("usuario").value=p==="outra"?"":perfil.c||"dono";$("senha").value="";pintarLogin();ceu.ligar();$(p==="entrar"?"bEntrar":p==="senha"?"senha":"usuario").focus({preventScroll:true})}
-function telaLogin(){fecharTodas();cheia(false);clearInterval(relogio);sessao=null;mem.por("sessao",null);if(caixa.open)fechar();E=null;mostrarLogin(perfil?"senha":"outra")}
+function telaLogin(){fecharTodas();pararMusica();descartarProva();cheia(false);clearInterval(relogio);sessao=null;mem.por("sessao",null);if(caixa.open)fechar();E=null;mostrarLogin(perfil?"senha":"outra")}
 $("outraConta").onclick=()=>mostrarLogin(porta!=="outra"?"outra":sessao?"entrar":"senha");
 $("fotoLogin").onclick=()=>$("escolherAvatar").click();
 $("escolherAvatar").onchange=async e=>{const f=e.target.files[0];e.target.value="";if(!f)return;
@@ -4240,7 +4851,7 @@ async function abrirPorta(){
  if(!perfil){perfil={n:V.apelido||"MV",c:"",v:"",f:""}}
  mostrarLogin("entrar");let r;try{r=await fetch("/api/estado",{headers:{"X-Liquid":sessao}})}catch{return}
  if(!$("painel").hidden)return;if(r.status===401)return telaLogin();if(!r.ok)return;
- const e=await r.json();if(!$("painel").hidden)return;versaoPagina||=e.versao;aplicar(e.visual,e.papel);lembrar(e);pintarLogin()}
+ const e=await r.json();if(!$("painel").hidden)return;versaoPagina||=e.versao;aplicarPecas(e);aplicar(e.visual,e.papel);lembrar(e);pintarLogin()}
 async function comecar(){chegou(await api("estado"));versaoPagina||=E.versao;$("login").hidden=true;$("painel").hidden=false;await mostrar();pintar();if(mem.ler("atualizou")){mem.por("atualizou",null);novidades()}let falhou=0;clearInterval(relogio);
  relogio=setInterval(()=>{if(document.hidden||atualizando||!(["inicio","apps","ajustes"].includes(vista)||E?.tarefa))return;atualizar().then(()=>falhou=0,()=>{if(++falhou===3&&!$("painel").hidden)avisar("Sem conexão com o servidor. Tentando de novo…")})},3000)}
 if(!V.nome)V={nome:"MV OS"};
@@ -4395,6 +5006,21 @@ Ut5ySLshMXFI5fCQSFmROESGshITWZFJMEkZpOWQlEWGshIpKxLnSFmRSFmROEcuMJZIyyFxjoxW
 JCbRipxbkZRBWg6JmeWQvSMZHLlvRSIth8Q50ueQmFgOOWUvKetzSIdUIkNZiVP+H1mBMr8BbI1B
 AAAAAElFTkSuQmCC
 FIM_MVOS_ARQUIVO
+if [ -n "$TESTE" ]; then
+  export LIQUID_TESTE=1 LIQUID_DADOS="$T/dados" LIQUID_ARQUIVOS="$T/arquivos" LIQUID_PORTA=$PORTA
+  mkdir -p "$LIQUID_DADOS"; chmod 700 "$T" "$LIQUID_DADOS"
+  python3 "$PASTA/server.py" & P=$!
+  trap 'kill $P 2>/dev/null; echo; echo "Teste desligado. Pra apagar tudo dele: rm -rf ~/mvos-teste"' EXIT
+  trap 'exit 0' INT TERM
+  sleep 3
+  kill -0 $P 2>/dev/null || { echo "O teste nao ligou."; exit 1; }
+  echo; echo "Teste do MV OS ligado. O seu painel normal continua funcionando na porta 8090."
+  for ip in $(tailscale ip -4 2>/dev/null | head -n1) $(hostname -I); do case $ip in 100.*|192.168.*|10.*) echo "  Abre: http://$ip:$PORTA";; esac; done
+  echo "  Senha do teste: $(cat "$LIQUID_DADOS/senha-de-teste.txt")"
+  echo "Pra desligar, aperta Ctrl + C."
+  wait $P
+  exit 0
+fi
 chown -R root:root "$PASTA"; chmod 755 "$PASTA"; chmod 644 "$PASTA"/*; chmod 755 "$PASTA/ajudante.py"
 
 # O painel so consegue pedir coisas de root por este ajudante, que confere cada pedido
@@ -4446,7 +5072,9 @@ if ! responde; then
   fi
   exit 1
 fi
-rm -rf "$PASTA.antigo"
+# guarda a versao anterior, pra dar pra voltar pelo painel
+v() { sed -n 's/^VERSAO = "\(.*\)"/\1/p' "$1/server.py" 2>/dev/null; }
+if [ -d "$PASTA.antigo" ] && [ "$(v "$PASTA.antigo")" != "$(v "$PASTA")" ]; then rm -rf "$PASTA.anterior"; mv "$PASTA.antigo" "$PASTA.anterior"; else rm -rf "$PASTA.antigo"; fi
 FIM_OK=sim
 prog 100 "Pronto"
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then

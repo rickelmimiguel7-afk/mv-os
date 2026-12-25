@@ -7,13 +7,18 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import janela
 
-VERSAO = "1.8.0"
+VERSAO = "2.0.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
 SESSOES = os.path.join(DADOS, "sessoes2.json")  # {chave: [validade, conta]}
 PORTA = int(os.environ.get("LIQUID_PORTA", "8090"))
 DURACAO = 30 * 24 * 3600  # renovada a cada dia de uso, entao so vence num aparelho parado
+TESTE = os.environ.get("LIQUID_TESTE") == "1"  # copia separada pra experimentar uma versao: nao mexe no servidor
+PECAS = os.path.join(DADOS, "pecas")  # desenhos dos temas trocados pelo dono
+mimetypes.add_type("audio/ogg", ".opus")
+mimetypes.add_type("audio/flac", ".flac")
+mimetypes.add_type("audio/mp4", ".m4a")
 trava = threading.Lock()
 sessoes, falhas = {}, {}
 
@@ -28,7 +33,7 @@ AJUDANTE = ["sudo", "-n", BASE + "/ajudante.py"]
 CHAVE = secrets.token_bytes(32)  # trocada pela chave salva quando o painel liga
 COR = re.compile(r"#[0-9a-f]{6}")
 VISUAL = {"nome": "MV OS", "modo": "escuro", "fundo": "mare", "cores": ["#0e5d66", "#7d3b30", "#0a3a50"], "destaque": "#ffd3a0", "vidro": 50, "escurecer": 30,
-          "cantos": 22, "icones": "m", "menu": "lado", "fonte": "padrao", "relogio": "grande", "saudacao": "", "frase": "auto", "apelido": "", "epoca": "auto", "enfeites": "muito", "blocos": ["relogio", "sistema", "apps", "servicos", "recentes", "espaco", "fotos", "backup"], "painel": 2, "ordem": [], "ocultos": []}
+          "cantos": 22, "icones": "m", "menu": "lado", "fonte": "padrao", "relogio": "grande", "saudacao": "", "frase": "auto", "apelido": "", "epoca": "auto", "enfeites": "muito", "blocos": ["relogio", "sistema", "notas", "apps", "servicos", "recentes", "espaco", "fotos", "backup"], "painel": 2, "ordem": [], "ocultos": []}
 OPCOES = {"modo": ("escuro", "claro"), "fundo": ("mare", "brasa", "mata", "noite", "cores", "papel"), "icones": ("p", "m", "g"), "menu": ("lado", "baixo"),
           "fonte": ("padrao", "redonda", "serifa", "mono"), "relogio": ("grande", "pequeno"), "frase": ("auto", "minha"),
           "enfeites": ("muito", "pouco"), "epoca": ("auto", "desligado", "natal", "anonovo", "carnaval", "pascoa", "maes", "namorados", "junina", "orgulho", "pais", "independencia", "criancas", "bruxas", "consciencia", "verao")}
@@ -160,6 +165,10 @@ def porta_aberta(porta):
 
 
 def ajudante(*args, entrada=None, tempo=150):
+    if TESTE:
+        if args[0] == "lista":
+            return "[]"
+        raise Erro("Essa é a versão de teste, então ela não mexe no servidor de verdade.")
     try:
         r = subprocess.run([*AJUDANTE, *args], input=entrada, capture_output=True, text=True, timeout=tempo)
     except (OSError, subprocess.TimeoutExpired):
@@ -367,6 +376,11 @@ def visual():
     if salvo and salvo.get("painel") != 2:  # quem veio da 1.1 ganha os blocos novos da tela inicial
         v["blocos"] = [*v["blocos"], "recentes", "espaco", "fotos", "backup"]
         v["painel"] = 2
+    if salvo and not salvo.get("v2"):  # quem veio da 1.x ganha o bloco de notas uma vez so
+        b = [x for x in v["blocos"] if x != "notas"]
+        i = b.index("sistema") + 1 if "sistema" in b else min(1, len(b))
+        v["blocos"] = [*b[:i], "notas", *b[i:]]
+    v["v2"] = True
     return v
 
 
@@ -383,8 +397,8 @@ def validar_visual(d):
             v[k] = x
         elif k in ("vidro", "escurecer", "cantos") and isinstance(x, int) and 0 <= x <= {"vidro": 100, "escurecer": 90, "cantos": 32}[k]:
             v[k] = x
-        elif k == "painel" and x == 2:
-            v[k] = 2
+        elif k in ("painel", "v2"):
+            pass
         elif k == "blocos" and isinstance(x, list) and len(set(map(str, x))) == len(x) and set(map(str, x)) <= set(VISUAL["blocos"]):
             v[k] = x
         elif k in ("ordem", "ocultos") and isinstance(x, list) and len(x) <= 100 and all(re.fullmatch(r"[A-Za-z0-9-]{1,45}", str(i)) for i in x):
@@ -645,6 +659,19 @@ def fotos():
                     continue
     l.sort(reverse=True)
     return {"total": len(l), "itens": [ficha(c) for _, c in l[:3000]]}
+
+
+def musicas():
+    l = []
+    for d, _, ns in andar():
+        for n in ns:
+            if EXT.get(n.rsplit(".", 1)[-1].lower()) == "Músicas":
+                try:
+                    l.append(ficha(os.path.join(d, n)))
+                except (OSError, UnicodeEncodeError):
+                    continue
+    l.sort(key=lambda i: simples(i["p"]))
+    return {"total": len(l), "itens": l[:3000]}
 
 
 inicios = {}  # cache curto da tela inicial de cada conta
@@ -975,7 +1002,7 @@ def estado_membro():
     return {"versao": VERSAO, "host": socket.gethostname(), "conta": m["nome"], "visual": visual(), "tarefa": tarefas.lista.get(usuario()),
             "papel": f"/papel?v={int(os.path.getmtime(papel()))}&b={bilhete('//papel')}" if os.path.exists(papel()) else "",
             "avatar": link_avatar(), "cota": {"usado": usado, "limite": lim}, "links": cfg.get("apps", []), "apps": [a for a in apps.ver() if a["estado"] == "running"],
-            "novidades": NOVIDADES, "servicos": [], "jobs": {}, "avisos": []}
+            "novidades": NOVIDADES, "servicos": [], "jobs": {}, "avisos": [], "notas": resumo_notas(), "pecas": ler_pecas(), "pecaB": bilhete("//peca")}
 
 
 def estado():
@@ -994,14 +1021,271 @@ def estado_dono():
         "rede": {"baixa": medidor.baixa, "sobe": medidor.sobe}, "ligado": float(ler("/proc/uptime", "0").split()[0]),
         "servicos": [{"id": k, "nome": s["nome"], "ok": porta_aberta(s["porta"]), "reinicia": s["reinicia"]} for k, s in SERVICOS.items()],
         "novidades": NOVIDADES, "nucleos": os.cpu_count(), "conta": "", "tarefa": tarefas.lista.get(""), "links": ler_config().get("apps", []), "apps": apps.ver(), "docker": apps.erro, "jobs": apps.jobs,
-        "atualizacao": atualizacao.ver(), "visual": visual(), "avatar": link_avatar(),
+        "atualizacao": atualizacao.ver(), "visual": visual(), "avatar": link_avatar(), "notas": resumo_notas(), "pecas": ler_pecas(), "pecaB": bilhete("//peca"), "anterior": versao_anterior(), "teste": TESTE,
         "papel": f"/papel?v={int(os.path.getmtime(papel()))}&b={bilhete('//papel')}" if os.path.exists(papel()) else "",
     }
 
 
+# ---------- notas e lembretes ----------
+def arq_notas(uid=None):
+    uid = usuario() if uid is None else uid
+    return os.path.join(DADOS, "notas" + ("-" + uid if uid else "") + ".json")
+
+
+def ler_notas():
+    try:
+        with open(arq_notas(), encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return []
+
+
+def salvar_notas(l):
+    tmp = arq_notas() + ".tmp"
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+        json.dump(l, f, ensure_ascii=False)
+    os.replace(tmp, arq_notas())
+
+
+def ordem_notas(l):
+    return sorted(l, key=lambda n: (not n["fixa"], -n["quando"]))
+
+
+def resumo_notas():
+    """O que aparece na tela inicial: as primeiras notas e os lembretes que ja venceram."""
+    try:
+        l = ordem_notas(ler_notas())
+    except ValueError:
+        return {"notas": [], "lembretes": [], "total": 0}
+    agora = time.time()
+    return {"total": len(l), "lembretes": [{"id": n["id"], "t": n["titulo"] or n["texto"][:60] or "Lembrete"} for n in l if n["lembrete"] and n["lembrete"] <= agora][:10],
+            "notas": [{**n, "texto": n["texto"][:160], "itens": n["itens"][:5], "feitos": sum(i["f"] for i in n["itens"]), "n": len(n["itens"])} for n in l[:4]]}
+
+
+def mudar_nota(d):
+    acao = d.get("acao")
+    with trava:
+        l = ler_notas()
+        n = next((x for x in l if x["id"] == d.get("id")), None)
+        if acao != "salvar" and not n:
+            raise Erro("Essa nota não existe mais.", 404)
+        if acao == "apagar":
+            l.remove(n)
+        elif acao == "marcar":
+            i = d.get("i")
+            if not isinstance(i, int) or not 0 <= i < len(n["itens"]) or n["itens"][i]["t"] != d.get("t"):
+                raise Erro("Essa lista mudou em outro lugar. Abre a nota de novo.", 409)
+            n["itens"][i]["f"] = bool(d.get("f"))
+            n["v"] += 1
+        elif acao == "avisado":
+            n["lembrete"] = 0
+            n["v"] += 1
+        elif acao == "salvar":
+            if d.get("id") and (not n or n["v"] != d.get("v")):
+                raise Erro("Essa nota mudou em outro aparelho. Copia seu texto, fecha e abre de novo.", 409)
+            itens, lemb = d.get("itens") or [], d.get("lembrete") or 0
+            if not isinstance(itens, list) or len(itens) > 200 or not all(isinstance(i, dict) for i in itens) or type(lemb) is not int or not 0 <= lemb < 1 << 36:
+                raise Erro("Essa nota não é válida.")
+            novo = {"titulo": str(d.get("titulo", "")).strip()[:120], "texto": str(d.get("texto", ""))[:20000], "itens": [{"t": str(i.get("t", ""))[:300], "f": bool(i.get("f"))} for i in itens if str(i.get("t", "")).strip()],
+                    "lista": bool(d.get("lista")), "cor": d["cor"] if COR.fullmatch(str(d.get("cor", ""))) else "", "fixa": bool(d.get("fixa")), "lembrete": lemb, "quando": int(time.time())}
+            if not (novo["titulo"] or novo["texto"].strip() or novo["itens"]):
+                raise Erro("Escreve alguma coisa na nota.")
+            if n:
+                n.update(novo, v=n["v"] + 1)
+            elif len(l) >= 500:
+                raise Erro("O limite é de 500 notas. Apaga alguma antes.")
+            else:
+                l.append({"id": secrets.token_hex(6), "v": 1, **novo})
+        else:
+            raise Erro("Ação desconhecida.")
+        salvar_notas(l)
+    return {"notas": ordem_notas(l)}
+
+
+# ---------- desenhos dos temas ----------
+def ler_pecas():
+    try:
+        with open(PECAS + ".json", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def salvar_pecas(p):
+    with open(PECAS + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(p, f)
+    os.replace(PECAS + ".tmp", PECAS + ".json")
+
+
+def mudar_peca(d):
+    with trava:
+        p = ler_pecas()
+        nomes = list(p) if d.get("acao") == "tirar-todas" else [str(d.get("nome"))]
+        for n in nomes:
+            if p.pop(n, None):
+                try:
+                    os.remove(os.path.join(PECAS, n + ".png"))
+                except FileNotFoundError:
+                    pass
+        salvar_pecas(p)
+
+
+# ---------- rotinas: o servidor faz sozinho na hora marcada ----------
+ROTINAS = ("app", "servico", "imagens", "lixeira")
+
+
+def agora_em(fuso):
+    """Hora de onde a pessoa mora, mesmo que o servidor esteja no horario de Londres."""
+    try:
+        import datetime, zoneinfo
+        return datetime.datetime.now(zoneinfo.ZoneInfo(fuso)).timetuple()
+    except Exception:
+        return time.localtime()
+
+
+def limpar_lixeira(dias=30):
+    n = 0
+    for i in os.listdir(LIXEIRA):
+        try:
+            with open(os.path.join(LIXEIRA, i, "info.json"), encoding="utf-8") as f:
+                velho = json.load(f)["quando"] < time.time() - dias * 86400
+        except (OSError, ValueError, KeyError):
+            continue
+        if velho:
+            shutil.rmtree(os.path.join(LIXEIRA, i), ignore_errors=True)
+            n += 1
+    return n
+
+
+def fazer_rotina(r):
+    if r["acao"] == "app":
+        if any(a["id"] == r["alvo"] for a in apps.ver(True)):
+            ajudante("reiniciar", r["alvo"])
+            return "App reiniciado."
+        raise Erro("Esse app não está mais instalado.")
+    if r["acao"] == "servico":
+        ajudante("servico", r["alvo"])
+        return "Serviço reiniciado."
+    if r["acao"] == "imagens":
+        return ajudante("limpar").strip() or "Limpeza feita."
+    n = limpar_lixeira()
+    return f"{n} {'item apagado' if n == 1 else 'itens apagados'}."
+
+
+def marcar_rotina(i, **k):
+    with trava:
+        cfg = ler_config()
+        for r in cfg.get("rotinas", []):
+            if r["id"] == i:
+                r.update(k)
+        salvar_config(cfg)
+
+
+def rodar_rotina(r):
+    try:
+        marcar_rotina(r["id"], quando=int(time.time()), ok=True, texto=fazer_rotina(r))
+    except (Erro, OSError) as e:
+        marcar_rotina(r["id"], quando=int(time.time()), ok=False, texto=str(e))
+
+
+def rotinas():
+    while True:
+        time.sleep(20)
+        try:
+            for r in ler_config().get("rotinas", []):
+                t = agora_em(r["fuso"])
+                dia, minuto = time.strftime("%Y-%m-%d", t), t.tm_hour * 60 + t.tm_min
+                h, m = map(int, r["hora"].split(":"))
+                # se o servidor estava desligado, ainda vale ate uma hora depois
+                if r["ligada"] and t.tm_wday in r["dias"] and r.get("dia") != dia and 0 <= minuto - h * 60 - m < 60:
+                    marcar_rotina(r["id"], dia=dia)
+                    rodar_rotina(r)
+        except (Erro, OSError, ValueError, KeyError) as e:
+            print("rotinas:", e, file=sys.stderr, flush=True)
+
+
+def mudar_rotina(d):
+    acao = d.get("acao")
+    with trava:
+        cfg = ler_config()
+        l = cfg.setdefault("rotinas", [])
+        r = next((x for x in l if x["id"] == d.get("id")), None)
+        if acao == "criar":
+            oque, alvo, hora, dias, fuso = str(d.get("oque")), str(d.get("alvo") or ""), str(d.get("hora")), d.get("dias"), str(d.get("fuso", ""))[:60]
+            if oque not in ROTINAS or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", hora) or not isinstance(dias, list) or not dias or not all(type(x) is int and 0 <= x <= 6 for x in dias):
+                raise Erro("Escolhe o que fazer, a hora e pelo menos um dia.")
+            if oque == "servico" and not SERVICOS.get(alvo, {}).get("reinicia") or oque == "app" and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", alvo):
+                raise Erro("Escolhe o que reiniciar.")
+            if len(l) >= 30:
+                raise Erro("O limite é de 30 rotinas.")
+            if not re.fullmatch(r"[A-Za-z_+-]+(/[A-Za-z0-9_+-]+){0,2}", fuso):
+                fuso = ""
+            t = agora_em(fuso)
+            h, m = map(int, hora.split(":"))
+            passou = t.tm_hour * 60 + t.tm_min >= h * 60 + m  # criada depois da hora: comeca no proximo dia
+            l.append({"id": secrets.token_hex(4), "acao": oque, "alvo": alvo, "nome": str(d.get("nome", ""))[:40], "hora": hora, "dias": sorted(set(dias)), "fuso": fuso, "ligada": True, "dia": time.strftime("%Y-%m-%d", t) if passou else ""})
+        elif not r:
+            raise Erro("Essa rotina não existe mais.", 404)
+        elif acao == "apagar":
+            l.remove(r)
+        elif acao == "ligar":
+            r["ligada"] = bool(d.get("ligada"))
+        elif acao != "agora":
+            raise Erro("Ação desconhecida.")
+        salvar_config(cfg)
+    if acao == "agora":
+        rodar_rotina(r)
+    return {"rotinas": ler_config().get("rotinas", [])}
+
+
+# ---------- relatorio de problemas ----------
+ANTERIOR = BASE + ".anterior"
+
+
+def versao_anterior():
+    m = re.search(r'^VERSAO = "([0-9.]+)"', ler(ANTERIOR + "/server.py"), re.M)
+    return m[1] if m else ""
+
+
+def diagnostico():
+    """Confere o servidor inteiro e monta um texto pra colar numa conversa. Nao leva senha, arquivo nem endereco."""
+    e, l = estado(), []
+
+    def por(nome, ok, info):
+        l.append({"nome": nome, "ok": ok, "info": info})
+    gb = lambda b: f"{b / 1024**3:.1f} GB"
+    livre = e["disco"]["total"] - e["disco"]["usado"]
+    por("Disco", livre > .08 * e["disco"]["total"], f"{gb(livre)} livres de {gb(e['disco']['total'])}")
+    pr = e["ram"]["usado"] / e["ram"]["total"]
+    por("Memória", pr < .92, f"{pr:.0%} em uso de {gb(e['ram']['total'])}")
+    if e["temp"] is not None:
+        por("Temperatura", e["temp"] < 88, f"{e['temp']} °C")
+    por("Docker", not e["docker"], e["docker"] or "Funcionando")
+    for s in e["servicos"]:
+        por(s["nome"], s["ok"], "Funcionando" if s["ok"] else "Parado")
+    for a in e["apps"]:
+        por(a["nome"], a["estado"] == "running" or None if a["estado"] != "restarting" else False, {"running": "Funcionando", "restarting": "Reiniciando sem parar"}.get(a["estado"], "Parado"))
+    u = e["atualizacao"]
+    por("Atualizações", not u["erro"], u["erro"] or ("Versão " + u["nova"] + " disponível" if u["tem"] else "Em dia"))
+    b = copia.info
+    tem = bool(b.get("config", {}).get("uuid"))
+    por("Backup", None if not tem else not b["estado"].get("erro"), "Não configurado" if not tem else b["estado"].get("erro") or "Configurado")
+    for r in ler_config().get("rotinas", []):
+        if r.get("ok") is False:
+            por("Rotina das " + r["hora"], False, r.get("texto", ""))
+    try:
+        registro = ajudante("registro-painel", tempo=30).strip()
+    except Erro as x:
+        registro = str(x)
+    so = re.search(r'^PRETTY_NAME="(.+)"', ler("/etc/os-release"), re.M)
+    texto = [f"MV OS {VERSAO} (anterior: {versao_anterior() or 'nenhuma'})", f"Sistema: {so[1] if so else '?'}, Python {sys.version.split()[0]}", f"Ligado há {e['ligado'] / 3600:.0f} h", ""]
+    texto += [f"[{'ok' if i['ok'] else 'ERRO' if i['ok'] is False else '--'}] {i['nome']}: {i['info']}" for i in l]
+    return {"itens": l, "texto": "\n".join([*texto, "", "Registro do painel:", registro[-6000:] or "(vazio)"])}
+
+
 # Tudo que um membro pode usar. O que nao esta aqui e so do dono.
 LIVRES = {"/api/" + r for r in ("estado inicio arquivos lixeira enviar papel pasta renomear mover excluir compartilhar buscar fotos texto "
-                                "compactar extrair tarefa visual senha sair abrir progresso avatar").split()}
+                                "compactar extrair tarefa visual senha sair abrir progresso avatar notas musicas").split()}
 
 
 class Painel(BaseHTTPRequestHandler):
@@ -1072,7 +1356,7 @@ class Painel(BaseHTTPRequestHandler):
         self.tratar(self.put)
 
     def get(self, rota, q):
-        fixos = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/enfeites.js": ("enfeites.js", "text/javascript"), "/estilo.css": ("estilo.css", "text/css")}
+        fixos = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/enfeites.js": ("enfeites.js", "text/javascript"), "/extras.js": ("extras.js", "text/javascript"), "/estilo.css": ("estilo.css", "text/css")}
         if rota in fixos:
             with open(os.path.join(BASE, fixos[rota][0]), "rb") as f:
                 return self.enviar(f.read(), tipo=fixos[rota][1] + "; charset=utf-8")
@@ -1090,6 +1374,14 @@ class Painel(BaseHTTPRequestHandler):
                 raise Erro("Não encontrado", 404)
             with open(avatar(), "rb") as f:
                 return self.enviar(f.read(), tipo="image/jpeg")
+        if rota == "/peca":
+            n = q.get("n", "")
+            if not bilhete_ok("//peca", q) or not re.fullmatch(r"[a-z0-9]{2,30}", n) or n not in ler_pecas():
+                raise Erro("Não encontrado", 404)
+            with open(os.path.join(PECAS, n + ".png"), "rb") as f:
+                dados = f.read()
+            self.cabecalhos(200, "image/png", len(dados), [("Cache-Control", "private, max-age=86400")])
+            return self.wfile.write(dados)
         if rota == "/mini":
             rel = q.get("p", "")
             if not bilhete_ok(rel, q):
@@ -1111,6 +1403,14 @@ class Painel(BaseHTTPRequestHandler):
             return self.enviar(inicio())
         if rota == "/api/fotos":
             return self.enviar(fotos())
+        if rota == "/api/musicas":
+            return self.enviar(musicas())
+        if rota == "/api/notas":
+            return self.enviar({"notas": ordem_notas(ler_notas())})
+        if rota == "/api/rotinas":
+            return self.enviar({"rotinas": ler_config().get("rotinas", [])})
+        if rota == "/api/diagnostico":
+            return self.enviar(diagnostico())
         if rota == "/api/texto":
             return self.enviar(ler_texto(q.get("p")))
         if rota == "/api/progresso":
@@ -1217,6 +1517,24 @@ class Painel(BaseHTTPRequestHandler):
                 f.write(dados)
             os.replace(avatar() + ".tmp", avatar())
             return self.enviar({"avatar": link_avatar()})
+        if rota == "/api/peca":
+            n, nome, r = self.headers.get("Content-Length", ""), q.get("n", ""), q.get("r", "")
+            if not n.isdigit() or int(n) > 3_000_000:
+                raise Erro("Esse desenho é grande demais.", 413)
+            dados = self.rfile.read(int(n))
+            if not re.fullmatch(r"[a-z0-9]{2,30}", nome) or not re.fullmatch(r"\d(\.\d{1,4})?", r) or not .2 <= float(r) <= 5 or not dados.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise Erro("Esse desenho não abriu. Tenta um PNG com fundo transparente.")
+            with trava:
+                os.makedirs(PECAS, exist_ok=True)
+                with open(os.path.join(PECAS, nome + ".tmp"), "wb") as f:
+                    f.write(dados)
+                os.replace(os.path.join(PECAS, nome + ".tmp"), os.path.join(PECAS, nome + ".png"))
+                p = ler_pecas()
+                if len(p) >= 200 and nome not in p:
+                    raise Erro("O limite é de 200 desenhos.")
+                p[nome] = {"r": float(r), "v": int(time.time() * 1000)}
+                salvar_pecas(p)
+            return self.enviar({"ok": True})
         if rota != "/api/enviar":
             raise Erro("Não encontrado", 404)
         pasta, nome = caminho(q.get("p")), nome_ok(q.get("nome"))
@@ -1276,6 +1594,7 @@ class Painel(BaseHTTPRequestHandler):
                 "/api/rede": self.rede, "/api/energia": self.energia, "/api/compartilhar": self.compartilhar,
                 "/api/contas": self.contas, "/api/texto": gravar_texto, "/api/extrair": lambda d: extrair(d.get("p")),
                 "/api/compactar": lambda d: compactar(self.lista_de(d), d.get("pasta")), "/api/baixar-link": lambda d: baixar_link(d.get("url"), d.get("p")),
+                "/api/notas": mudar_nota, "/api/peca": mudar_peca, "/api/rotinas": mudar_rotina,
                 "/api/tarefa": self.dispensar, "/api/abrir": self.abrir, "/api/servico": self.servico, "/api/links/criar": self.criar_link,
                 "/api/links/remover": self.remover_link, "/api/pasta": self.pasta, "/api/renomear": self.renomear, "/api/mover": self.mover,
                 "/api/excluir": self.excluir, "/api/lixeira": self.lixeira, "/api/app": self.app, "/api/instalar": self.instalar,
@@ -1333,8 +1652,9 @@ class Painel(BaseHTTPRequestHandler):
                 raise Erro("Essa conta não existe mais.", 404)
             if acao == "apagar":
                 del ms[i]
-                if os.path.exists(os.path.join(DADOS, "avatar-" + i)):
-                    os.remove(os.path.join(DADOS, "avatar-" + i))
+                for x in ("avatar-" + i, "papel-" + i, f"notas-{i}.json"):
+                    if os.path.exists(os.path.join(DADOS, x)):
+                        os.remove(os.path.join(DADOS, x))
             elif acao in ("criar", "editar"):
                 ms[i]["cota"] = cota_gb
                 if senha:
@@ -1468,6 +1788,19 @@ class Painel(BaseHTTPRequestHandler):
                 cfg.pop("tentou", None)
                 salvar_config(cfg)
             atualizacao.acordar.set()  # ligou: ja procura e instala na hora
+        elif d.get("acao") == "voltar":
+            if not versao_anterior():
+                raise Erro("Não tem versão anterior guardada.")
+            if any(j["fase"] != "erro" for j in list(apps.jobs.values())) or ocupados:
+                raise Erro("Espera os envios e as instalações terminarem.", 409)
+            ajudante("voltar-versao", tempo=60)
+            with trava:  # sem isso, a versao nova se instalava de novo em um minuto
+                cfg = ler_config()
+                cfg["auto"] = False
+                for g in (cfg, *cfg.get("membros", {}).values()):  # a 1.x nao conhece o bloco de notas
+                    if g.get("visual", {}).pop("v2", None):
+                        g["visual"]["blocos"] = [b for b in g["visual"].get("blocos", []) if b != "notas"]
+                salvar_config(cfg)
         else:
             raise Erro("Ação desconhecida.")
         return atualizacao.ver()
@@ -1612,7 +1945,15 @@ if __name__ == "__main__":
         cfg["chave"] = CHAVE.hex()
         salvar_config(cfg)
     CHAVE = bytes.fromhex(cfg["chave"])
-    threading.Thread(target=atualizacao.rodar, daemon=True).start()
-    threading.Thread(target=copia.rodar, daemon=True).start()
+    if TESTE and not cfg.get("hash"):
+        s = secrets.token_hex(4)
+        cfg["sal"] = secrets.token_hex(16)
+        cfg["hash"] = gerar_hash(s, cfg["sal"])
+        salvar_config(cfg)
+        with open(os.path.join(DADOS, "senha-de-teste.txt"), "w") as f:
+            f.write(s)
+    if not TESTE:
+        for f in (atualizacao.rodar, copia.rodar, rotinas):
+            threading.Thread(target=f, daemon=True).start()
     ThreadingHTTPServer.daemon_threads = True
     ThreadingHTTPServer(("0.0.0.0", PORTA), Painel).serve_forever()
