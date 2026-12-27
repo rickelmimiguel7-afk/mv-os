@@ -94,7 +94,7 @@ install -d -o liquidos -g liquidos -m 755 "$RAIZ"
 fi
 mkdir -p "$PASTA"
 TOPO
-for f in novidades.txt server.py janela.py ajudante.py catalogo.json index.html estilo.css enfeites.js extras.js app.js icone.b64; do
+for f in novidades.txt server.py janela.py terminal.py xterm.js xterm-fit.js xterm.css terminal.js ajudante.py catalogo.json index.html estilo.css enfeites.js extras.js app.js icone.b64; do
   echo "cat > \"\$PASTA/$f\" <<'FIM_MVOS_ARQUIVO'"; cat $f; echo FIM_MVOS_ARQUIVO
 done
 cat <<'BASE'

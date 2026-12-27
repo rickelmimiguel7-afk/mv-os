@@ -16,6 +16,7 @@ Pra quem for mexer no código, pessoa ou Claude, sem precisar redescobrir tudo.
 | `server.py` | Servidor do painel, só com a biblioteca padrão do Python. Tem as rotas `/api/...` e o número em `VERSAO` |
 | `ajudante.py` | Única parte que roda como root. Só aceita uma lista fixa de ações |
 | `janela.py` | Ponte que abre Crafty, Nextcloud e apps dentro do painel |
+| `terminal.py` e `terminal.js` | Terminal do painel. `xterm*` é biblioteca de fora (MIT), não edita |
 | `app.js` | Telas principais, menu, entrada e motor dos temas |
 | `extras.js` | Busca rápida, notas, músicas, desenhos, rotinas, relatório e voltar versão |
 | `enfeites.js` | Desenhos dos temas. `P` são as peças, `T` diz quais peças cada tema usa |
