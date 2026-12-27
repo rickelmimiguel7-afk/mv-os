@@ -6,8 +6,9 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import janela
+import terminal
 
-VERSAO = "2.0.0"
+VERSAO = "2.1.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
@@ -33,10 +34,10 @@ AJUDANTE = ["sudo", "-n", BASE + "/ajudante.py"]
 CHAVE = secrets.token_bytes(32)  # trocada pela chave salva quando o painel liga
 COR = re.compile(r"#[0-9a-f]{6}")
 VISUAL = {"nome": "MV OS", "modo": "escuro", "fundo": "mare", "cores": ["#0e5d66", "#7d3b30", "#0a3a50"], "destaque": "#ffd3a0", "vidro": 50, "escurecer": 30,
-          "cantos": 22, "icones": "m", "menu": "lado", "fonte": "padrao", "relogio": "grande", "saudacao": "", "frase": "auto", "apelido": "", "epoca": "auto", "enfeites": "muito", "blocos": ["relogio", "sistema", "notas", "apps", "servicos", "recentes", "espaco", "fotos", "backup"], "painel": 2, "ordem": [], "ocultos": []}
+          "cantos": 22, "icones": "m", "menu": "lado", "fonte": "padrao", "relogio": "grande", "saudacao": "", "frase": "auto", "apelido": "", "epoca": "auto", "hora": "auto", "enfeites": "muito", "blocos": ["relogio", "sistema", "notas", "apps", "servicos", "recentes", "espaco", "fotos", "backup"], "painel": 2, "ordem": [], "ocultos": []}
 OPCOES = {"modo": ("escuro", "claro"), "fundo": ("mare", "brasa", "mata", "noite", "cores", "papel"), "icones": ("p", "m", "g"), "menu": ("lado", "baixo"),
           "fonte": ("padrao", "redonda", "serifa", "mono"), "relogio": ("grande", "pequeno"), "frase": ("auto", "minha"),
-          "enfeites": ("muito", "pouco"), "epoca": ("auto", "desligado", "natal", "anonovo", "carnaval", "pascoa", "maes", "namorados", "junina", "orgulho", "pais", "independencia", "criancas", "bruxas", "consciencia", "verao")}
+          "enfeites": ("muito", "pouco"), "hora": ("auto", "desligado"), "epoca": ("auto", "desligado", "natal", "anonovo", "carnaval", "pascoa", "maes", "namorados", "junina", "orgulho", "pais", "independencia", "criancas", "bruxas", "consciencia", "verao")}
 SERVICOS = {
     "minecraft": {"nome": "Minecraft", "porta": 25565, "reinicia": False},
     "crafty": {"nome": "Crafty", "porta": 8443, "reinicia": True},
@@ -1356,7 +1357,8 @@ class Painel(BaseHTTPRequestHandler):
         self.tratar(self.put)
 
     def get(self, rota, q):
-        fixos = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/enfeites.js": ("enfeites.js", "text/javascript"), "/extras.js": ("extras.js", "text/javascript"), "/estilo.css": ("estilo.css", "text/css")}
+        fixos = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/enfeites.js": ("enfeites.js", "text/javascript"), "/extras.js": ("extras.js", "text/javascript"), "/estilo.css": ("estilo.css", "text/css"),
+                 "/terminal.js": ("terminal.js", "text/javascript"), "/xterm.js": ("xterm.js", "text/javascript"), "/xterm-fit.js": ("xterm-fit.js", "text/javascript"), "/xterm.css": ("xterm.css", "text/css")}
         if rota in fixos:
             with open(os.path.join(BASE, fixos[rota][0]), "rb") as f:
                 return self.enviar(f.read(), tipo=fixos[rota][1] + "; charset=utf-8")
@@ -1407,6 +1409,11 @@ class Painel(BaseHTTPRequestHandler):
             return self.enviar(musicas())
         if rota == "/api/notas":
             return self.enviar({"notas": ordem_notas(ler_notas())})
+        if rota == "/api/terminal":
+            t = terminal.pegar(chave_sessao(self.headers.get("X-Liquid", "")), q.get("id", ""))
+            if not t or not q.get("n", "").isdigit():
+                raise Erro("Esse terminal fechou.", 404)
+            return self.enviar(t.saida(int(q["n"])))
         if rota == "/api/rotinas":
             return self.enviar({"rotinas": ler_config().get("rotinas", [])})
         if rota == "/api/diagnostico":
@@ -1594,7 +1601,7 @@ class Painel(BaseHTTPRequestHandler):
                 "/api/rede": self.rede, "/api/energia": self.energia, "/api/compartilhar": self.compartilhar,
                 "/api/contas": self.contas, "/api/texto": gravar_texto, "/api/extrair": lambda d: extrair(d.get("p")),
                 "/api/compactar": lambda d: compactar(self.lista_de(d), d.get("pasta")), "/api/baixar-link": lambda d: baixar_link(d.get("url"), d.get("p")),
-                "/api/notas": mudar_nota, "/api/peca": mudar_peca, "/api/rotinas": mudar_rotina,
+                "/api/notas": mudar_nota, "/api/terminal": self.terminal, "/api/peca": mudar_peca, "/api/rotinas": mudar_rotina,
                 "/api/tarefa": self.dispensar, "/api/abrir": self.abrir, "/api/servico": self.servico, "/api/links/criar": self.criar_link,
                 "/api/links/remover": self.remover_link, "/api/pasta": self.pasta, "/api/renomear": self.renomear, "/api/mover": self.mover,
                 "/api/excluir": self.excluir, "/api/lixeira": self.lixeira, "/api/app": self.app, "/api/instalar": self.instalar,
@@ -1706,7 +1713,27 @@ class Painel(BaseHTTPRequestHandler):
             guardar_sessoes()
         self.enviar({"sessao": t})
 
+    def terminal(self, d):
+        dono, i, acao = chave_sessao(self.headers.get("X-Liquid", "")), str(d.get("id", "")), d.get("acao")
+        try:
+            if acao == "abrir":
+                return {"id": terminal.abrir(dono, str(d.get("usuario", "")), DADOS)}
+            t = terminal.pegar(dono, i)
+            if not t:
+                raise Erro("Esse terminal fechou.", 404)
+            if acao == "tecla":
+                terminal.escrever(t, str(d.get("d", "")))
+            elif acao == "tamanho":
+                terminal.tamanho(t, int(d.get("c", 80)), int(d.get("l", 24)))
+            elif acao == "fechar":
+                terminal.fechar(i)
+            else:
+                raise Erro("Ação desconhecida.")
+        except (ValueError, TypeError) as e:
+            raise Erro(str(e))
+
     def sair(self, d):
+        terminal.fechar_dono(chave_sessao(self.headers.get("X-Liquid", "")))
         with trava:
             sessoes.pop(chave_sessao(self.headers.get("X-Liquid", "")), None)
             guardar_sessoes()

@@ -1,7 +1,2 @@
-Troque os desenhos dos temas pelos seus em Ajustes > Desenhos, testando antes de salvar
-Notas, listas e lembretes, com um bloco na tela inicial
-Músicas do servidor tocando no painel, sem parar quando você troca de tela
-Busca rápida com Ctrl + K: acha apps, telas, ajustes e arquivos
-Rotinas: o servidor reinicia apps e faz limpeza sozinho, na hora que você marcar
-Botão pra voltar pra versão anterior se uma atualização der problema
-Relatório de problema pronto pra copiar e colar numa conversa
+Terminal dentro do painel, com as cores do tema (entra com seu usuário e senha do Ubuntu)
+Fora das datas comemorativas, o tema muda sozinho pela manhã, tarde, entardecer e noite

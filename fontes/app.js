@@ -18,7 +18,7 @@ const D={
  pontos:'<path d="M12 5.500h.01M12 12h.01M12 18.500h.01" stroke-width="2.800"/>',menu:'<path d="M4.500 7h15M4.500 12h15M4.500 17h15"/>',baixar:'<path d="M12 4.500v11M7.500 11.500 12 16l4.500-4.500M5 19.500h14"/>',elo:'<path d="M10 14a4 4 0 0 0 5.700 0l3-3A4 4 0 0 0 13 5.300l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1"/>',caixote:'<path d="M4 8h16v11.500H4ZM3 4.500h18V8H3ZM10 12h4"/>',certo:'<path d="m5 12.500 4.500 4.500L19 7.500"/>',
  seta:'<path d="m9 6 6 6-6 6"/>',escudo:'<path d="M12 3.500 19 6v5.500c0 4.500-3 7.500-7 9-4-1.500-7-4.500-7-9V6ZM9 12l2.200 2.200L15.500 10"/>',cpu:'<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3.500V7M14 3.500V7M10 17v3.500M14 17v3.500M3.500 10H7M3.500 14H7M17 10h3.500M17 14h3.500"/>',ram:'<rect x="3.500" y="7.500" width="17" height="9" rx="1.500"/><path d="M7.500 10.500v3M12 10.500v3M16.500 10.500v3M6 16.500V19M12 16.500V19M18 16.500V19"/>',rede:'<path d="M8 19V6M4.500 9.500 8 6l3.500 3.500M16 5v13M12.500 14.500 16 18l3.500-3.500"/>',relogio:'<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>',pessoa:'<circle cx="12" cy="8.500" r="3.500"/><path d="M5 19.500c.500-3.500 3.500-5 7-5s6.500 1.500 7 5"/>',energia:'<path d="M12 4v8M7.500 6.800a7.500 7.500 0 1 0 9 0"/>',pincel:'<path d="M12 3.500a8.500 8.500 0 1 0 0 17c1.500 0 2-1 1.500-2-.700-1.500.200-2.700 1.800-2.700H17a3.500 3.500 0 0 0 3.500-3.500c0-5-4-8.800-8.500-8.800ZM8 11h.01M11 7.500h.01M15.500 8.500h.01"/>',grade:'<rect x="4" y="4" width="7" height="7" rx="1.500"/><rect x="13" y="4" width="7" height="7" rx="1.500"/><rect x="4" y="13" width="7" height="7" rx="1.500"/><rect x="13" y="13" width="7" height="7" rx="1.500"/>',lista:'<path d="M8.500 6.500H20M8.500 12H20M8.500 17.500H20M4.500 6.500h.01M4.500 12h.01M4.500 17.500h.01"/>',
  lupa:'<circle cx="10.500" cy="10.500" r="6"/><path d="m15 15 5 5"/>',notas:'<path d="M5 4.500h14V14l-5.500 5.500H5ZM19 14h-5.500v5.500M8.500 9h7M8.500 12.500h4"/>',sino:'<path d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 1.500h-15ZM10 20.500h4"/>',alfinete:'<path d="M9 4.500h6l-1 5.500 3 3v1.500H7V13l3-3ZM12 14.500V20"/>',tocar:'<path d="m8 5.500 10.500 6.500L8 18.500Z"/>',pausa:'<path d="M8.500 6v12M15.500 6v12" stroke-width="2.600"/>',proxima:'<path d="m6 6 8.500 6L6 18ZM17.500 6v12"/>',anterior:'<path d="m18 6-8.500 6 8.500 6ZM6.500 6v12"/>',misturar:'<path d="M4 7h3.500l8 10H20M4 17h3.500l2-2.500M13.500 9.500l2-2.500H20M17.500 4.500 20 7l-2.500 2.500M17.500 14.500 20 17l-2.500 2.500"/>',repetir:'<path d="M5 11V9.500a3 3 0 0 1 3-3h11M16.500 4 19 6.500 16.500 9M19 13v1.500a3 3 0 0 1-3 3H5M7.500 20 5 17.500 7.500 15"/>',
- lapis:'<path d="m5 19 1-4L16 5l3 3L9 18ZM14 7l3 3"/>',chave:'<path d="M14.500 6.500a4 4 0 0 0-5 5L4 17l3 3 5.500-5.500a4 4 0 0 0 5-5L15 12l-3-3Z"/>',pulso:'<path d="M3 12h4l2.500-6 4.500 12 2.500-6H21"/>'};
+ lapis:'<path d="m5 19 1-4L16 5l3 3L9 18ZM14 7l3 3"/>',chave:'<path d="M14.500 6.500a4 4 0 0 0-5 5L4 17l3 3 5.500-5.500a4 4 0 0 0 5-5L15 12l-3-3Z"/>',pulso:'<path d="M3 12h4l2.500-6 4.500 12 2.500-6H21"/>',terminal:'<rect x="3" y="4" width="18" height="16" rx="2.500"/><path d="m7 9 3 3-3 3M13 15h4"/>'};
 D.filme=D["Vídeos"];D.nota=D["Músicas"];D.papel=D.Documentos;D.Pasta=D.pasta;
 function ic(n){const t=document.createElement("template");t.innerHTML=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${D[n]||D.cubo}</svg>`;return t.content.firstChild}
 const mem={ler(k){try{return localStorage.getItem(k)}catch{return null}},por(k,v){try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch{}}};
@@ -175,16 +175,27 @@ const ceu=(()=>{
   if(!c){c=el("canvas",{id:"ceu"});c.setAttribute("aria-hidden","true");x=c.getContext("2d")}document.body.append(c);c.classList.remove("frente");if(e.passa)revelar(e.passa);medida();encher();ligar()},
   festa(X,Y){if(parado())return;const T0=[].concat(e.cai);c.classList.add("frente");frente=2.200;estourar(X,Y,70,T0[0]==="neve"?["#ffffff","#ffd98a","#ff6a5c","#4fd07a"]:e.cores,T0[0]==="coracao"?"coracao":T0[0]==="pena"?"pena":"confete",320);ligar()}}})();
 const festejar=(X,Y)=>ceu.festa(X,Y);
+/* fora das datas comemorativas, as cores acompanham o relogio. cor = fundo, a, b, c, janelas, destaque */
+const HORAS={manha:{nome:"manhã",modo:"claro",cor:["#e8f1f2","#a9dbe6","#ffd9b0","#cfe6c9","#f7fbfb","#8a5300"]},
+ tarde:{nome:"tarde",modo:"claro",cor:["#e3ecf5","#a8cdf0","#b9e3d8","#f2e3a8","#f6f9fc","#14558f"]},
+ entardecer:{nome:"entardecer",modo:"escuro",cor:["#241024","#a3463a","#7a3566","#3a2a6b","#3a2136","#ffc48a"]},
+ noite:{nome:"noite",modo:"escuro",cor:["#0a0e1a","#1d2b57","#32235c","#0d3346","#161d33","#b8c8ff"]}};
+const horaDe=d=>{const h=d.getHours();return h>=5&&h<12?"manha":h>=12&&h<17?"tarde":h>=17&&h<19?"entardecer":"noite"};
+const horaAtual=()=>V.hora==="desligado"||epocaAtual()?null:horaDe(new Date());
+let horaVestida=null;
 function vestir(){
  const h=document.documentElement,n=epocaAtual(),e=EPOCAS[n],K=["--fundo","--a","--b","--c","--solido","--luz"];
  if(e){h.dataset.fundo="epoca";h.dataset.epoca=n;h.dataset.enf=V.enfeites==="pouco"?"pouco":"muito";const cl=V.modo==="claro";e.cor.forEach((c,i)=>h.style.setProperty(K[i],cl&&i<5?clarear(e.cor[i===0||i===4?1:i],[.84,.55,.6,.66,.93][i]):c))}
  else{delete h.dataset.epoca;delete h.dataset.enf;h.style.removeProperty("--fundo");h.style.removeProperty("--solido")}
+ const t=HORAS[horaVestida=horaAtual()];
+ h.dataset.modo=t?t.modo:V.modo;
+ if(t){if(V.fundo!=="papel"){h.dataset.fundo="hora";t.cor.forEach((c,i)=>h.style.setProperty(K[i],c))}else h.style.setProperty("--luz",t.cor[5])}
  const ch=n+"|"+(n&&V.enfeites);if(ch!==vestido){vestido=ch;epoca=n;enfeitar()}vestirBlocos()}
 function pintarEpoca(){vestirBlocos();const b=$("epoca");if(!b)return;const n=epocaAtual()||epocaDoDia();b.hidden=!n;if(!n)return;const on=!!epocaAtual(),t=(on?"Tema ":"Ligar tema ")+EPOCAS[n].de;if(b.dataset.t===t)return;b.dataset.t=t;b.setAttribute("aria-pressed",on);b.title=on?"Desligar o tema":"Ligar o tema";b.replaceChildren(ic(EPOCAS[n].icone),t)}
 let larguraAnt=innerWidth,tamanho;addEventListener("resize",()=>{clearTimeout(tamanho);tamanho=setTimeout(()=>{if(!epoca)return;if(innerWidth!==larguraAnt){larguraAnt=innerWidth;enfeitar();vestirBlocos()}else ceu.medida()},200)});
 document.addEventListener("visibilitychange",()=>ceu.ligar());addEventListener("hashchange",()=>setTimeout(()=>ceu.ligar(),50));
 new MutationObserver(()=>epoca&&ceu.medida()).observe(document.documentElement,{attributes:true,attributeFilter:["data-efeitos"]});
-setInterval(()=>{if(epocaAtual()!==epoca)aplicar(V);pintarEpoca()},60000);
+setInterval(()=>{if(epocaAtual()!==epoca||horaAtual()!==horaVestida)aplicar(V);pintarEpoca()},60000);
 let pisca=0;setInterval(()=>{const d=document.documentElement.dataset;if(!epoca||document.hidden||vista==="abrir"||d.efeitos==="leve"||d.efeitos==="desligado"){if(d.pisca)delete d.pisca;return}d.pisca=pisca=(pisca+1)%3},750);
 function aplicar(v,papel){
  V=v;const h=document.documentElement,d=h.dataset,st=h.style;
@@ -227,12 +238,12 @@ function formulario(titulo,campos,botao,enviar,perigo){
 const campo=(rot,p={})=>{const i=el(p.linhas?"textarea":"input",p.linhas?{rows:p.linhas,...p}:p);const l=el("label",{},rot,i);l.campo=i;return l};
 
 /* navegacao */
-const SECOES=[["inicio","Início","inicio"],["arquivos","Arquivos","pasta"],["fotos","Fotos","Fotos"],["musicas","Músicas","Músicas"],["notas","Notas","notas"],["apps","Apps","loja"],["monitor","Monitor","pulso"],["ajustes","Ajustes","ajustes"]];
-const NO_MAIS=["musicas","notas","monitor","ajustes"];
-const SO_DONO=["apps","monitor"],membro=()=>!!E?.conta;
+const SECOES=[["inicio","Início","inicio"],["arquivos","Arquivos","pasta"],["fotos","Fotos","Fotos"],["musicas","Músicas","Músicas"],["notas","Notas","notas"],["apps","Apps","loja"],["monitor","Monitor","pulso"],["terminal","Terminal","terminal"],["ajustes","Ajustes","ajustes"]];
+const NO_MAIS=["musicas","notas","monitor","terminal","ajustes"];
+const SO_DONO=["apps","monitor","terminal"],membro=()=>!!E?.conta;
 function montarMenu(){$("secoes").replaceChildren(...SECOES.filter(s=>!membro()||!SO_DONO.includes(s[0])).map(([k,n,i])=>el("a"+(!membro()&&NO_MAIS.includes(k)?".sogrande":""),{href:"#"+k,"data-k":k},ic(i),n)),membro()?"":el("button",{id:"mais",onclick:abrirMais},ic("menu"),"Mais"))}
 function abrirMais(){const l=(h,i,n,cor)=>el("a",{href:h,onclick:fechar},cor?el("span.lad",{style:{background:cor}},ic(i)):ic(i),n);
- abrir(false,el("div.corpo",{},el("h2",{},V.nome),el("div.folha",{},el("button",{onclick:()=>{fechar();buscaRapida()}},ic("lupa"),"Buscar"),l("#musicas","Músicas","Músicas"),l("#notas","notas","Notas"),l("#monitor","pulso","Monitor"),l("#ajustes","ajustes","Ajustes"+(E.atualizacao.tem?" (tem atualização)":"")),janelas.length>0&&el("p.sub",{},"Apps abertos"),janelas.map(j=>l("#abrir/"+j.id,j.icone,j.nome,j.cor||"#4a5a63"))),el("p.sub",{},`${tam(E.disco.total-E.disco.usado)} livres · versão ${E.versao}`),el("div.acoes",{},cancelar("Fechar"))))}
+ abrir(false,el("div.corpo",{},el("h2",{},V.nome),el("div.folha",{},el("button",{onclick:()=>{fechar();buscaRapida()}},ic("lupa"),"Buscar"),l("#musicas","Músicas","Músicas"),l("#notas","notas","Notas"),!membro()&&l("#monitor","pulso","Monitor"),!membro()&&l("#terminal","terminal","Terminal"),l("#ajustes","ajustes","Ajustes"+(E.atualizacao.tem?" (tem atualização)":"")),janelas.length>0&&el("p.sub",{},"Apps abertos"),janelas.map(j=>l("#abrir/"+j.id,j.icone,j.nome,j.cor||"#4a5a63"))),el("p.sub",{},`${tam(E.disco.total-E.disco.usado)} livres · versão ${E.versao}`),el("div.acoes",{},cancelar("Fechar"))))}
 const rota=()=>{const[k,...r]=location.hash.slice(1).split("/");if(k==="abrir")return["abrir",r[0]||""];return[SECOES.some(s=>s[0]===k)&&!(membro()&&SO_DONO.includes(k))?k:"inicio",r.map(x=>{try{return decodeURIComponent(x)}catch{return x}}).join("/")]};
 const irPara=p=>location.hash="arquivos"+(p?"/"+p.split("/").map(encodeURIComponent).join("/"):"");
 async function mostrar(){
@@ -240,10 +251,10 @@ async function mostrar(){
  $("navegador").hidden=k!=="abrir";$("conteudo").hidden=k==="abrir";document.documentElement.classList.toggle("navegando",k==="abrir");if(k!=="abrir"){cheia(false);pintarAbertos()}
  document.querySelectorAll("#secoes a").forEach(a=>a.dataset.k===k?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"));
  titulo();if($("mais"))NO_MAIS.includes(k)?$("mais").setAttribute("aria-current","page"):$("mais").removeAttribute("aria-current");scrollTo(0,0);
- await tentar(()=>({inicio:verInicio,abrir:()=>verJanela(r),arquivos:()=>verArquivos(r),apps:verApps,fotos:verFotos,musicas:verMusicas,notas:()=>verNotas(r),monitor:verMonitor,ajustes:verAjustes})[k]())}
+ await tentar(()=>({inicio:verInicio,abrir:()=>verJanela(r),arquivos:()=>verArquivos(r),apps:verApps,fotos:verFotos,musicas:verMusicas,notas:()=>verNotas(r),monitor:verMonitor,terminal:verTerminal,ajustes:verAjustes})[k]())}
 window.onhashchange=mostrar;
 let guardado=null;try{guardado=JSON.parse(mem.ler("visual"))}catch{}
-aplicar(guardado||{nome:"MV OS",modo:"escuro",fundo:"mare",cores:["#0e5d66","#7d3b30","#0a3a50"],destaque:"#ffd3a0",vidro:50,escurecer:30,cantos:22,icones:"m",menu:"lado",fonte:"padrao",epoca:"auto",enfeites:"muito"});
+aplicar(guardado||{nome:"MV OS",modo:"escuro",fundo:"mare",cores:["#0e5d66","#7d3b30","#0a3a50"],destaque:"#ffd3a0",vidro:50,escurecer:30,cantos:22,icones:"m",menu:"lado",fonte:"padrao",epoca:"auto",hora:"auto",enfeites:"muito"});
 let chegando=false;
 const pagina=(...f)=>{const c=$("conteudo");c.replaceChildren(...f.flat().filter(Boolean));if(!chegando)return;chegando=false;
  c.classList.remove("entra");if(nivel==="desligado")return;void c.offsetWidth;c.classList.add("entra");clearTimeout(pagina.t);pagina.t=setTimeout(()=>c.classList.remove("entra"),750);medir()};
@@ -637,7 +648,8 @@ async function verAjustes(){
 const grupo=(atual,ops,ao)=>el("div.temas",{},ops.map(([k,n,cor])=>el("button.botao",{"aria-pressed":atual===k,onclick:()=>ao(k)},cor&&el("i",{style:{background:cor}}),n)));
 const opcao=(n,...f)=>el("div.opcao",{},el("span",{},n),...f);
 function abaVisual(){
- const por=async d=>{if(await salvarVisual(d))verAjustes()};
+ /* quem escolhe cor na mao desliga o horario, senao a escolha nao apareceria */
+ const por=async d=>{if(["modo","fundo","cores","destaque"].some(k=>k in d))d={hora:"desligado",...d};if(await salvarVisual(d))verAjustes()};
  const regua=(k,max,passo=1)=>{const i=el("input",{type:"range",min:0,max,step:passo,"aria-label":k});i.value=V[k];i.oninput=()=>aplicar({...V,[k]:+i.value});i.onchange=()=>salvarVisual({[k]:+i.value});return i};
  const cor=(v,rot,ao)=>{const i=el("input",{type:"color",value:v,"aria-label":rot});i.onchange=()=>ao(i.value);return i};
  const texto=(k,p)=>{const i=el("input",{value:V[k],maxLength:40,"aria-label":p,placeholder:p});i.onchange=()=>salvarVisual({[k]:i.value});return i};
@@ -647,6 +659,7 @@ function abaVisual(){
    opcao("Mudar sozinho nas datas",grupo(V.epoca==="desligado"?"desligado":EPOCAS[V.epoca]?"":"auto",[["auto","Automático"],["desligado","Desligado"]],k=>por({epoca:k})),el("small",{},EPOCAS[V.epoca]?`O tema ${EPOCAS[V.epoca].de} está fixo. Ele fica até você mudar.`:V.epoca==="desligado"?"Sem enfeite, em data nenhuma.":epocaDoDia()?`Hoje é época ${EPOCAS[epocaDoDia()].de}.`:"Hoje não tem data especial. O próximo tema entra sozinho.")),
    opcao("Quantidade de enfeites",grupo(V.enfeites==="pouco"?"pouco":"muito",[["muito","Caprichado"],["pouco","Discreto"]],k=>por({enfeites:k}))),
    opcao("Ou escolher um e deixar",grupo(V.epoca,Object.entries(EPOCAS).map(([k,x])=>[k,x.nome,x.ponto]),k=>por({epoca:k}))))),
+  bloco("Tema pelo horário",null,el("div.opcoes",{},opcao("Mudar sozinho ao longo do dia",grupo(V.hora==="desligado"?"desligado":"auto",[["auto","Automático"],["desligado","Desligado"]],k=>por({hora:k})),el("small",{},V.hora==="desligado"?"Ficam as cores que você escolher.":epocaAtual()?"Volta quando a data comemorativa passar.":`Agora é o tema da ${HORAS[horaDe(new Date())].nome}.`.replace("da entardecer","do entardecer"))))),
   bloco("Cores e fundo",null,el("div.opcoes",{},epocaAtual()&&el("p.sub",{},`O tema ${EPOCAS[epocaAtual()].de} está por cima das suas cores e da sua foto. Desligue o tema para ver as suas.`),opcao("Modo",grupo(V.modo,[["escuro","Escuro"],["claro","Claro"]],k=>por({modo:k}))),
   opcao("Fundo",grupo(V.fundo,[["mare","Maré","#0f7f86"],["brasa","Brasa","#c9402d"],["mata","Mata","#2b7a45"],["noite","Noite","#3a4a6b"],["cores","Minhas cores",V.cores[0]],["papel","Minha foto"]],k=>k==="papel"&&!papelUrl?$("escolherPapel").click():por({fundo:k}))),
   V.fundo==="cores"&&opcao("Suas três cores",el("div.temas",{},V.cores.map((c,i)=>cor(c,"Cor "+(i+1),x=>por({cores:V.cores.map((y,j)=>j===i?x:y)}))))),

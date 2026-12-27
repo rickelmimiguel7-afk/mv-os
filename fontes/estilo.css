@@ -568,3 +568,9 @@ input[type=datetime-local],input[type=time]{color-scheme:inherit;min-height:44px
 .rapida .busca{order:0!important}
 @media(min-width:781px){.provando:not(.navegando) #painel{padding-top:104px!important}.provando:not([data-menu=baixo]) #menu{top:104px!important;height:calc(100dvh - 120px)!important}}
 @media(max-width:780px){.provando:not(.navegando) #painel{padding-top:calc(172px + var(--topo))!important}}
+/* terminal */
+.tela{height:calc(100dvh - 190px);min-height:260px;padding:12px;border-radius:var(--raio);border:1px solid rgb(var(--t)/.16);overflow:hidden}
+.tela .xterm{height:100%}.tela .xterm-viewport{background:transparent!important}
+.teclas{position:relative;z-index:5;display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.teclas .botao{background:var(--solido)}.teclas .botao[aria-pressed=true]{background:rgb(var(--t)/.25)}
+.entrarTerm{display:grid;gap:14px;max-width:420px;padding:22px}
+@media (max-width:780px){.tela{height:calc(100dvh - 300px);padding:8px}}
