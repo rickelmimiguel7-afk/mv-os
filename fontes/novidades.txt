@@ -1,2 +1,2 @@
-Terminal dentro do painel, com as cores do tema (entra com seu usuário e senha do Ubuntu)
-Fora das datas comemorativas, o tema muda sozinho pela manhã, tarde, entardecer e noite
+Cada tema de época ganhou o próprio movimento: a rena galopa, o coelho pula, o fantasma assombra, o surdo bate
+O cenário de baixo se mexe no modo Completo, em Ajustes > Aparência > Efeitos

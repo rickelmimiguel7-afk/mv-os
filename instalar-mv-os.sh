@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# MV OS 2.1.0 - painel para Ubuntu Server
-# Novidade: Terminal dentro do painel, com as cores do tema (entra com seu usuário e senha do Ubuntu)
-# Novidade: Fora das datas comemorativas, o tema muda sozinho pela manhã, tarde, entardecer e noite
+# MV OS 2.1.1 - painel para Ubuntu Server
+# Novidade: Cada tema de época ganhou o próprio movimento: a rena galopa, o coelho pula, o fantasma assombra, o surdo bate
+# Novidade: O cenário de baixo se mexe no modo Completo, em Ajustes > Aparência > Efeitos
 #
 #   Instalar:      sudo bash instalar-mv-os.sh
 #   Atualizar pela rede:  sudo bash instalar-mv-os.sh --repo SEU-USUARIO/mv-os
@@ -88,8 +88,8 @@ install -d -o liquidos -g liquidos -m 755 "$RAIZ"
 fi
 mkdir -p "$PASTA"
 cat > "$PASTA/novidades.txt" <<'FIM_MVOS_ARQUIVO'
-Terminal dentro do painel, com as cores do tema (entra com seu usuário e senha do Ubuntu)
-Fora das datas comemorativas, o tema muda sozinho pela manhã, tarde, entardecer e noite
+Cada tema de época ganhou o próprio movimento: a rena galopa, o coelho pula, o fantasma assombra, o surdo bate
+O cenário de baixo se mexe no modo Completo, em Ajustes > Aparência > Efeitos
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/server.py" <<'FIM_MVOS_ARQUIVO'
 #!/usr/bin/env python3
@@ -102,7 +102,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import janela
 import terminal
 
-VERSAO = "2.1.0"
+VERSAO = "2.1.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
@@ -3976,6 +3976,116 @@ input[type=datetime-local],input[type=time]{color-scheme:inherit;min-height:44px
 .teclas{position:relative;z-index:5;display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.teclas .botao{background:var(--solido)}.teclas .botao[aria-pressed=true]{background:rgb(var(--t)/.25)}
 .entrarTerm{display:grid;gap:14px;max-width:420px;padding:22px}
 @media (max-width:780px){.tela{height:calc(100dvh - 300px);padding:8px}}
+/* movimento proprio de cada tema. No modo Normal o cenario de baixo continua parado; no Completo tudo mexe */
+#cena .peca,#varal .mexe,.emcima .peca,.ilustra .peca{transform-box:fill-box}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=natal] .peca{transform-origin:50% 100%;animation:tema-natal-pula 2.6s steps(16) infinite}
+@keyframes tema-natal-pula{0%,70%,100%{transform:none}78%{transform:translateY(-6px) scale(.96,1.05)}86%{transform:scale(1.05,.95)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=natal] .p-rena{transform-origin:50% 100%;animation:tema-natal-galope .9s steps(9) infinite}
+@keyframes tema-natal-galope{0%,100%{transform:rotate(-4deg)}50%{transform:translateY(-9px) rotate(5deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=natal] .mexe{transform-origin:50% 0;animation:tema-natal-sino 2.4s steps(14) infinite}
+@keyframes tema-natal-sino{0%,100%{transform:rotate(-7deg)}50%{transform:rotate(7deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=anonovo] .peca{transform-origin:50% 100%;animation:tema-anonovo-brinde 2.2s steps(16) infinite}
+@keyframes tema-anonovo-brinde{0%,60%,100%{transform:none}70%{transform:rotate(-9deg) translateY(-5px)}82%{transform:rotate(9deg) translateY(-5px)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=anonovo] .p-foguete{transform-origin:50% 100%;animation:tema-anonovo-decola 3.6s steps(30) infinite}
+@keyframes tema-anonovo-decola{0%,35%{transform:none;opacity:1}42%{transform:translateY(3px)}75%{transform:translateY(-70px);opacity:0}76%{transform:none;opacity:0}100%{opacity:1}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=anonovo] .p-garrafa{transform-origin:50% 100%;animation:tema-anonovo-estoura 2.8s steps(28) infinite}
+@keyframes tema-anonovo-estoura{0%,55%,100%{transform:none}60%,68%{transform:rotate(-7deg)}64%,72%{transform:rotate(7deg)}78%{transform:translateY(-12px) scale(1.06)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=anonovo] .mexe{transform-origin:50% 50%;animation:tema-anonovo-cintila 1.6s steps(10) infinite}
+@keyframes tema-anonovo-cintila{0%,100%{transform:scale(.8) rotate(0)}50%{transform:scale(1.2) rotate(36deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=carnaval] .peca{transform-origin:50% 100%;animation:tema-carnaval-samba .9s steps(10) infinite}
+@keyframes tema-carnaval-samba{0%,100%{transform:rotate(-8deg)}25%,75%{transform:translateY(-8px)}50%{transform:rotate(8deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=carnaval] .p-surdo{transform-origin:50% 100%;animation:tema-carnaval-batuque .45s steps(5) infinite}
+@keyframes tema-carnaval-batuque{0%,100%{transform:none}40%{transform:scale(1.1,.9)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=carnaval] .p-trio{transform-origin:50% 100%;animation:tema-carnaval-trio 1.8s steps(14) infinite}
+@keyframes tema-carnaval-trio{0%,100%{transform:translateX(-7px)}50%{transform:translateX(7px) translateY(-3px)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=carnaval] .mexe{transform-origin:50% 0;animation:tema-carnaval-folia .9s steps(8) infinite}
+@keyframes tema-carnaval-folia{0%,100%{transform:rotate(-16deg)}50%{transform:rotate(16deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=pascoa] .peca{transform-origin:50% 100%;animation:tema-pascoa-rola 3s steps(20) infinite}
+@keyframes tema-pascoa-rola{0%,60%,100%{transform:none}68%{transform:rotate(-10deg)}78%{transform:rotate(10deg)}88%{transform:rotate(-4deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=pascoa] .p-coelhinho{transform-origin:50% 100%;animation:tema-pascoa-pulinho 1.6s steps(16) infinite}
+@keyframes tema-pascoa-pulinho{0%,40%,100%{transform:none}48%{transform:scale(1.1,.86)}62%{transform:translateY(-22px) scale(.94,1.08)}76%{transform:scale(1.08,.9)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=pascoa] .mexe{transform-origin:50% 0;animation:tema-pascoa-ovinho 2s steps(12) infinite}
+@keyframes tema-pascoa-ovinho{0%,100%{transform:rotate(-12deg)}50%{transform:rotate(12deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=maes] .peca{transform-origin:50% 100%;animation:tema-maes-brisa 4s steps(24) infinite}
+@keyframes tema-maes-brisa{0%,100%{transform:rotate(-5deg)}50%{transform:rotate(5deg) scale(1.04)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=maes] .p-borboleta{transform-origin:50% 50%;animation:tema-maes-voa 5s steps(40) infinite}
+@keyframes tema-maes-voa{0%,100%{transform:none}25%{transform:translate(12px,-18px) rotate(10deg)}50%{transform:translate(-4px,-28px)}75%{transform:translate(-14px,-12px) rotate(-10deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=maes] .mexe{transform-origin:50% 50%;animation:tema-maes-desabrocha 3s steps(18) infinite}
+@keyframes tema-maes-desabrocha{0%,100%{transform:scale(.85)}50%{transform:scale(1.15) rotate(30deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=namorados] .peca{transform-origin:50% 100%;animation:tema-namorados-coracao 1.3s steps(14) infinite}
+@keyframes tema-namorados-coracao{0%,45%,100%{transform:none}10%{transform:scale(1.12)}20%{transform:none}30%{transform:scale(1.08)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=namorados] .mexe{transform-origin:50% 50%;animation:tema-namorados-batida 1.3s steps(14) infinite}
+@keyframes tema-namorados-batida{0%,45%,100%{transform:none}10%{transform:scale(1.35)}20%{transform:none}30%{transform:scale(1.22)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=junina] .peca{transform-origin:50% 100%;animation:tema-junina-quadrilha 2.4s steps(20) infinite}
+@keyframes tema-junina-quadrilha{0%,100%{transform:translateX(-7px) rotate(-4deg)}25%,75%{transform:translateY(-6px)}50%{transform:translateX(7px) rotate(4deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=junina] .p-fogueira{transform-origin:50% 100%;animation:tema-junina-labareda .5s steps(5) infinite}
+@keyframes tema-junina-labareda{0%,100%{transform:none}50%{transform:scale(.95,1.1)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=junina] .p-barraca{transform-origin:50% 100%;animation:none}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=junina] .p-balaojunino{transform-origin:50% 50%;animation:tema-junina-sobe 6s steps(40) infinite}
+@keyframes tema-junina-sobe{0%,100%{transform:translateY(4px) rotate(-4deg)}50%{transform:translateY(-26px) rotate(4deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=junina] .mexe{transform-origin:50% 0;animation:tema-junina-bandeirinha 1.1s steps(8) infinite}
+@keyframes tema-junina-bandeirinha{0%,100%{transform:skewX(-14deg)}50%{transform:skewX(14deg) scaleY(.9)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=orgulho] .peca{transform-origin:50% 100%;animation:tema-orgulho-ola 2.4s steps(20) infinite}
+@keyframes tema-orgulho-ola{0%,55%,100%{transform:none}75%{transform:translateY(-14px) scale(1.08)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=orgulho] .mexe{transform-origin:50% 50%;animation:tema-orgulho-onda 2.4s steps(16) infinite}
+@keyframes tema-orgulho-onda{0%,55%,100%{transform:none}75%{transform:translateY(7px) scale(1.25)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=pais] .peca{transform-origin:50% 100%;animation:tema-pais-festeja 3s steps(20) infinite}
+@keyframes tema-pais-festeja{0%,65%,100%{transform:none}75%{transform:rotate(-7deg) scale(1.05)}87%{transform:rotate(7deg) scale(1.05)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=pais] .p-bola{transform-origin:50% 100%;animation:tema-pais-quica 1.1s steps(12) infinite}
+@keyframes tema-pais-quica{0%,100%{transform:scale(1.14,.86)}12%{transform:none}55%{transform:translateY(-26px) rotate(180deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=pais] .p-ferramentas{transform-origin:50% 100%;animation:tema-pais-martela 1.2s steps(8) infinite}
+@keyframes tema-pais-martela{0%,55%,100%{transform:rotate(0)}30%{transform:rotate(-18deg)}45%{transform:rotate(10deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=pais] .mexe{transform-origin:50% 0;animation:tema-pais-balanco 2.6s steps(14) infinite}
+@keyframes tema-pais-balanco{0%,100%{transform:rotate(-10deg)}50%{transform:rotate(10deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=independencia] .peca{transform-origin:50% 100%;animation:tema-independencia-vento 3s steps(20) infinite}
+@keyframes tema-independencia-vento{0%,100%{transform:skewX(-4deg)}50%{transform:skewX(4deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=independencia] .p-pipa{transform-origin:50% 50%;animation:tema-independencia-empina 4s steps(32) infinite}
+@keyframes tema-independencia-empina{0%,100%{transform:rotate(-10deg)}25%{transform:translate(10px,-18px) rotate(12deg)}50%{transform:translate(-6px,-24px) rotate(-8deg)}75%{transform:translate(-12px,-8px) rotate(10deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=independencia] .p-arara{transform-origin:50% 50%;animation:tema-independencia-bate 1s steps(10) infinite}
+@keyframes tema-independencia-bate{0%,100%{transform:translateY(0) rotate(-5deg)}50%{transform:translateY(-12px) scale(1.04,.93) rotate(5deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=independencia] .mexe{transform-origin:50% 0;animation:tema-independencia-tremular 1.2s steps(9) infinite}
+@keyframes tema-independencia-tremular{0%,100%{transform:skewY(-12deg)}50%{transform:skewY(12deg) scaleX(.85)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=criancas] .peca{transform-origin:50% 100%;animation:tema-criancas-pulapula 1.4s steps(14) infinite}
+@keyframes tema-criancas-pulapula{0%,100%{transform:scale(1.07,.93)}50%{transform:translateY(-12px) scale(.96,1.05)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=criancas] .p-piao{transform-origin:50% 100%;animation:tema-criancas-piao .7s steps(8) infinite}
+@keyframes tema-criancas-piao{0%,100%{transform:rotate(-12deg)}50%{transform:rotate(12deg) scaleX(.75)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=criancas] .p-trem{transform-origin:50% 100%;animation:tema-criancas-anda 3s steps(30) infinite}
+@keyframes tema-criancas-anda{0%,100%{transform:translateX(-14px)}50%{transform:translateX(14px)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=criancas] .p-baloes{transform-origin:50% 100%;animation:tema-criancas-baloes 4s steps(24) infinite}
+@keyframes tema-criancas-baloes{0%,100%{transform:rotate(-6deg)}50%{transform:translateY(-16px) rotate(6deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=criancas] .p-castelinho{transform-origin:50% 100%;animation:none}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=criancas] .mexe{transform-origin:50% 50%;animation:tema-criancas-gira-bola 2s steps(16) infinite}
+@keyframes tema-criancas-gira-bola{0%,100%{transform:translateY(0)}50%{transform:translateY(8px) scale(1.15)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=bruxas] .peca{transform-origin:50% 100%;animation:tema-bruxas-treme 3.2s steps(32) infinite}
+@keyframes tema-bruxas-treme{0%,70%,100%{transform:none}74%,82%{transform:rotate(-6deg)}78%,86%{transform:rotate(6deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=bruxas] .p-fantasma{transform-origin:50% 50%;animation:tema-bruxas-assombra 4.5s steps(36) infinite}
+@keyframes tema-bruxas-assombra{0%,100%{transform:translate(-10px,0);opacity:1}50%{transform:translate(10px,-22px) scale(1.08);opacity:.35}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=bruxas] .p-caldeirao{transform-origin:50% 100%;animation:tema-bruxas-ferve .6s steps(6) infinite}
+@keyframes tema-bruxas-ferve{0%,100%{transform:none}50%{transform:scale(1.05,.95) translateY(-2px)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=bruxas] .p-casarao{transform-origin:50% 100%;animation:none}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=bruxas] .mexe{transform-origin:50% 0;animation:tema-bruxas-morcego 3s steps(20) infinite}
+@keyframes tema-bruxas-morcego{0%,100%{transform:rotate(-22deg)}50%{transform:rotate(22deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=consciencia] .peca{transform-origin:50% 100%;animation:tema-consciencia-gingado 2s steps(16) infinite}
+@keyframes tema-consciencia-gingado{0%,100%{transform:rotate(-5deg)}25%,75%{transform:translateY(-4px)}50%{transform:rotate(5deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=consciencia] .p-atabaque{transform-origin:50% 100%;animation:tema-consciencia-toque 1s steps(12) infinite}
+@keyframes tema-consciencia-toque{0%,30%,60%,100%{transform:none}15%,45%{transform:scale(1.08,.9)}75%{transform:scale(1.14,.84)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=consciencia] .p-baoba{transform-origin:50% 100%;animation:tema-consciencia-respira 5s steps(30) infinite}
+@keyframes tema-consciencia-respira{0%,100%{transform:none}50%{transform:scale(1.04)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=consciencia] .mexe{transform-origin:50% 50%;animation:tema-consciencia-ritmo 1s steps(10) infinite}
+@keyframes tema-consciencia-ritmo{0%,100%{transform:none}50%{transform:scale(1.22)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=verao] .peca{transform-origin:50% 100%;animation:tema-verao-mare 3.6s steps(24) infinite}
+@keyframes tema-verao-mare{0%,100%{transform:rotate(-4deg)}50%{transform:rotate(4deg) translateY(-3px)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=verao] .p-caranguejo{transform-origin:50% 100%;animation:tema-verao-de-lado 2.4s steps(24) infinite}
+@keyframes tema-verao-de-lado{0%,100%{transform:translateX(-16px)}12%,37%,62%,87%{transform:translateX(0) translateY(-3px)}50%{transform:translateX(16px)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=verao] .p-prancha{transform-origin:50% 100%;animation:tema-verao-surfa 2.2s steps(18) infinite}
+@keyframes tema-verao-surfa{0%,100%{transform:rotate(-9deg)}50%{transform:translateY(-10px) rotate(9deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=verao] .p-sol{transform-origin:50% 50%;animation:tema-verao-raios 12s steps(120) infinite}
+@keyframes tema-verao-raios{to{transform:rotate(360deg)}}
+:is([data-efeitos=normal],[data-efeitos=completo])[data-epoca=verao] .mexe{transform-origin:50% 50%;animation:tema-verao-calor 2.8s steps(16) infinite}
+@keyframes tema-verao-calor{0%,100%{transform:rotate(-20deg)}50%{transform:rotate(20deg) scale(1.1)}}
+.peca.d1,.pende:nth-of-type(3n+2) .mexe{animation-delay:-.45s!important}
+.peca.d2,.pende:nth-of-type(3n) .mexe{animation-delay:-.9s!important}
+[data-efeitos=normal] #cena .peca{animation:none!important}
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/enfeites.js" <<'FIM_MVOS_ARQUIVO'
 /* desenhos dos temas de epoca. Cada peca: [largura, altura, desenho], com o pe no ponto 0,0 */
@@ -4103,7 +4213,8 @@ const T={
  consciencia:{ilustra:["baoba","atabaque","girassol","berimbau"],topo:["atabaque","girassol","berimbau","baoba"],chao:["girassol","baoba","atabaque","girassol","berimbau","baoba","girassol"],terra:["#5a2c18","#7a3f22"],fundo:"morros",astros:"sol",no:"trama"},
  verao:{ilustra:["palmeira","guardasol","sol","prancha"],topo:["coco","caranguejo","prancha","barco","guardasol"],chao:["palmeira","guardasol","coco","caranguejo","prancha","palmeira","guardasol","caranguejo","palmeira"],terra:["#e3bf80","#f3d9a4"],fundo:"mar",astros:"nuvens",no:"flor"}};
 const NO={laco:f=>p("M0 0C-7-11-19-9-17 0-19 9-7 11 0 0ZM0 0C7-11 19-9 17 0 19 9 7 11 0 0Z",f)+p("M-13-4Q-7-3-3 0M13-4Q7-3 3 0","none",'stroke="#0003" stroke-width="1.500"')+p("M-1 0-9 19-4 17-2 21 2 2ZM1 0 9 19 4 17 2 21-2 2Z",f)+c(0,0,4.500,f)+c(-1,-1,2,"#fff5"),estrela:f=>est(0,4,1.500,f)+est(-1,3,.7,"#fff7"),roseta:f=>seq(10,i=>o(0,-8,3.500,6,i%2?f:"#fff",`transform="translate(0 4) rotate(${i*36})"`))+c(0,4,5,f)+c(0,4,2.500,"#fff"),flor:f=>flor(0,4,1.700,f),aranha:()=>l("M0-4V22","#fff7",1)+l("M-3 24l-8-5M-3 26h-9M-3 28l-8 5M3 24l8-5M3 26h9M3 28l8 5","#0b0610",1.700)+c(0,27,5,"#0b0610")+c(-1.700,26,1,"#ff5548")+c(1.700,26,1,"#ff5548"),balao:()=>em(0,40,.6,P.balaojunino[2]),trama:f=>r(-9,-5,18,18,f,2,'transform="rotate(45 0 4)"')+r(-5,-1,10,10,"#1a0f0a",1,'transform="rotate(45 0 4)"')+c(0,4,2.500,"#e0a521")};
-const poe=(n,x,y,s,cls="")=>em(x,y,s,cl(cls,P[n][2]));
+/* cada peca leva o nome dela, pra ganhar o movimento do tema. d0 a d2 desencontra o compasso */
+const poe=(n,x,y,s,cls="")=>em(x,y,s,cl(cls,`<g class="peca p-${n} d${Math.abs(Math.round(x/37))%3}">${P[n][2]}</g>`));
 /* desenho da tela inicial */
 function ilustra(t,pequeno){const L=T[t].ilustra;if(pequeno){const[w,h]=P[L[0]],s=108/Math.max(w,h);return[118,116,poe(L[0],59,112,s)]}
  const a=[1,.82,.7,.6,.6],ord=L[4]?[2,0,1,3,4]:[2,0,1,3];let x=4,out="";for(const i of ord){const[w,h]=P[L[i]],s=Math.min(a[i]*136/h,i?1.250:1.300);out+=poe(L[i],x+w*s/2,142,s);x+=w*s*.96+3}return[x+4,146,out]}
