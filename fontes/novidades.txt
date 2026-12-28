@@ -1,2 +1,2 @@
-Menu do computador organizado: o que é menos usado ficou dentro do Mais
-A tela do PS Move agora segue os enfeites do tema
+PS Move: parear pelo Bluetooth direto no painel
+Bateria em % (em degraus) e calibração, com teste dos sensores

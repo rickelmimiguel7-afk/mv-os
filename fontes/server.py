@@ -9,7 +9,7 @@ import janela
 import psmove
 import terminal
 
-VERSAO = "2.2.1"
+VERSAO = "2.3.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
@@ -1766,6 +1766,14 @@ class Painel(BaseHTTPRequestHandler):
         try:
             if d.get("acao") == "calibrar":
                 return psmove.calibrar(str(d.get("id", "")))
+            if d.get("acao") == "testar":
+                return psmove.testar(str(d.get("id", "")))
+            if d.get("acao") == "apagar-calibracao":
+                return psmove.apagar_calibracao(str(d.get("id", "")))
+            if d.get("acao") in ("parear", "esquecer"):
+                self.conferir(d.get("senha"))  # mexe na seguranca do Bluetooth
+                ajudante("psmove-" + d["acao"], tempo=900)
+                return
             erro = psmove.mudar(d)
         except ValueError as e:
             raise Erro(str(e))

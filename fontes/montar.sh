@@ -32,6 +32,7 @@ if [ "${1:-}" = "--remover" ]; then
     docker ps -aq --filter label=liquidos=1 | xargs -r docker rm -f >/dev/null || true
   fi
   [ ! -x "$PASTA/ajudante.py" ] || "$PASTA/ajudante.py" rede-desligar >/dev/null 2>&1 || true
+  [ ! -f /etc/bluetooth/input.conf.antes-do-mvos ] || "$PASTA/ajudante.py" psmove-esquecer >/dev/null 2>&1 || true
   rm -f /etc/liquidos-repo /etc/systemd/system/liquidos.service /etc/sudoers.d/liquidos /etc/udev/rules.d/99-mvos-psmove.rules
   rm -rf "$PASTA" "$DADOS" /var/lib/liquidos-apps /var/lib/mvos "$PASTA.anterior"
   systemctl daemon-reload

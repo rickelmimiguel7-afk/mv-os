@@ -6,6 +6,7 @@ SYS = "/sys/class/hidraw"
 MODELOS = {0x03D5: "PS Move (PS3)", 0x0C5E: "PS Move (PS4)"}
 PADRAO = {"ligada": False, "cor": "#ff00aa", "brilho": 100, "usar": False}  # usar: so mexe na luz depois que o dono escolher
 BATERIA = {0: "menos de 20%", 1: "20%", 2: "40%", 3: "60%", 4: "80%", 5: "cheia", 0xEE: "carregando", 0xEF: "cheia"}
+NIVEL = {0: 10, 1: 20, 2: 40, 3: 60, 4: 80, 5: 100, 0xEF: 100}  # o controle so informa em degraus
 trava = threading.Lock()
 arquivo = None
 vivos = {}  # controles vistos pelo Bluetooth: id -> (bateria, quando)
@@ -21,7 +22,7 @@ def controles():
         except (OSError, ValueError, KeyError):
             continue
         if vendedor == 0x054C and produto in MODELOS:
-            achados.append({"id": n, "chave": u.get("HID_UNIQ") or n, "modelo": MODELOS[produto], "zcm2": produto == 0x0C5E, "ligacao": "bluetooth" if bus == 5 else "usb"})
+            achados.append({"id": n, "chave": (u.get("HID_UNIQ") or n).lower(), "modelo": MODELOS[produto], "zcm2": produto == 0x0C5E, "ligacao": "bluetooth" if bus == 5 else "usb"})
     return achados
 
 
@@ -115,6 +116,36 @@ def calibrar(i):
     return r
 
 
+def achar_bluetooth(i):
+    m = next((m for m in controles() if m["id"] == i), None)
+    if not m or m["ligacao"] != "bluetooth":
+        raise ValueError("Isso só funciona com o controle no Bluetooth.")
+    return m
+
+
+def testar(i):
+    """Uma leitura dos sensores, ja descontando a calibracao."""
+    m = achar_bluetooth(i)
+    try:
+        l = amostras(i, 1, 2)
+    except OSError:
+        l = []
+    if not l:
+        raise ValueError("O controle não mandou leitura. Aperta o botão PS e tenta de novo.")
+    zero = ler_tudo().get("calibracao", {}).get(m["chave"], {}).get("giro", [0, 0, 0])
+    return {"acel": vetor(l[0], 13, m["zcm2"]), "giro": [round(v - z) for v, z in zip(vetor(l[0], 25, m["zcm2"]), zero)], "gatilho": l[0][6]}
+
+
+def apagar_calibracao(i):
+    m = next((m for m in controles() if m["id"] == i), None)
+    if not m:
+        raise ValueError("Esse controle não está mais conectado.")
+    with trava:
+        d = ler_tudo()
+        d.get("calibracao", {}).pop(m["chave"], None)
+        gravar(d)
+
+
 def mudar(d):
     with trava:
         t = ler_tudo()
@@ -136,8 +167,8 @@ def ver():
     l = []
     for m in controles():
         bat, quando = vivos.get(m["chave"], (None, 0))
-        estado = "carregando pelo cabo" if m["ligacao"] == "usb" else BATERIA.get(bat, "sem leitura") if agora - quando < 30 else "sem leitura"
-        l.append({**m, "bateria": estado, "calibracao": t.get("calibracao", {}).get(m["chave"])})
+        atual = bat if m["ligacao"] == "bluetooth" and agora - quando < 30 else None
+        l.append({**m, "nivel": NIVEL.get(atual), "ultimo": t.get("nivel", {}).get(m["chave"]), "calibracao": t.get("calibracao", {}).get(m["chave"])})
     return {"controles": l, "luz": {**PADRAO, **t.get("luz", {})}}
 
 
@@ -156,6 +187,11 @@ def rodar():
                         l = amostras(m["id"], 1, 0.5)
                         if l:
                             vivos[m["chave"]] = (l[0][12], time.time())
+                            if l[0][12] in NIVEL:  # lembra o ultimo nivel pra mostrar quando estiver no cabo
+                                with trava:
+                                    d = ler_tudo()
+                                    d.setdefault("nivel", {})[m["chave"]] = {"pct": NIVEL[l[0][12]], "quando": int(time.time())}
+                                    gravar(d)
             volta += 1
         except (OSError, ValueError, KeyError):
             pass

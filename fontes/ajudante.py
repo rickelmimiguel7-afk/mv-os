@@ -578,6 +578,139 @@ def raiz_gravar():
     print(json.dumps({"nome": os.path.basename(final)}))
 
 
+# ---------- PS Move no Bluetooth (mesmo metodo do "psmove pair", do psmoveapi) ----------
+BT = "/var/lib/bluetooth"
+INPUT_BT = "/etc/bluetooth/input.conf"
+MARCA_BT = "# MV OS: liberado pro PS Move"
+REGISTRO_HID = (
+    "3601920900000A000100000900013503191124090004350D35061901000900113503190011090006350909656E09006A0901"
+    "000900093508350619112409010009000D350F350D350619010009001335031900110901002513576972656C65737320436F"
+    "6E74726F6C6C65720901012513576972656C65737320436F6E74726F6C6C6572090102251B536F6E7920436F6D7075746572"
+    "20456E7465727461696E6D656E74090200090100090201090100090202080009020308210902042801090205280109020635"
+    "9A35980822259405010904A101A102850175089501150026FF00810375019513150025013500450105091901291381027501"
+    "950D0600FF8103150026FF0005010901A10075089504350046FF0009300931093209358102C0050175089527090181027508"
+    "953009019102750895300901B102C0A1028502750895300901B102C0A10285EE750895300901B102C0A10285EF7508953009"
+    "01B102C0C0090207350835060904090901000902082800090209280109020A280109020B09010009020C093E8009020D2800"
+    "09020E2800")
+
+
+def mac(b):
+    return ":".join(f"{x:02X}" for x in reversed(b))
+
+
+def move_no_cabo():
+    for n in sorted(os.listdir("/sys/class/hidraw")) if os.path.isdir("/sys/class/hidraw") else []:
+        try:
+            with open(f"/sys/class/hidraw/{n}/device/uevent") as f:
+                u = f.read()
+        except OSError:
+            continue
+        m = re.search(r"^HID_ID=0003:0000054C:0000(03D5|0C5E)$", u, re.M)
+        if m:
+            return "/dev/" + n, int(m[1], 16)
+    falha("Liga o PS Move no servidor com um cabo de dados antes de parear.")
+
+
+def relatorio(fd, numero, dados):
+    """HIDIOCSFEATURE (0x06) e HIDIOCGFEATURE (0x07)."""
+    import fcntl
+    fcntl.ioctl(fd, (3 << 30) | (len(dados) << 16) | (ord("H") << 8) | numero, dados, True)
+    return dados
+
+
+def sistema(*args, tempo=600):
+    try:
+        return subprocess.run(args, capture_output=True, text=True, timeout=tempo, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "DEBIAN_FRONTEND": "noninteractive", "LANG": "C"})
+    except (OSError, subprocess.TimeoutExpired):
+        falha("O comando do Bluetooth não respondeu.")
+
+
+def adaptador():
+    if not os.path.exists("/usr/bin/bluetoothctl"):
+        sistema("/usr/bin/apt-get", "update", "-qq")
+        if sistema("/usr/bin/apt-get", "install", "-y", "bluez").returncode:
+            falha("Não deu pra instalar o Bluetooth.")
+    sistema("/usr/bin/systemctl", "start", "bluetooth", tempo=30)
+    sistema("/usr/bin/bluetoothctl", "power", "on", tempo=15)
+    m = re.search(r"^Controller ([0-9A-F:]{17})", sistema("/usr/bin/bluetoothctl", "list", tempo=15).stdout, re.M)
+    if not m:
+        falha("Não achei Bluetooth no servidor. Se ele não tiver, precisa de um adaptador USB.")
+    return m[1]
+
+
+def liberar_entrada(liberar):
+    """O Move conecta sem vinculo, e o BlueZ recusa isso por padrao. Guarda o arquivo original pra desfazer."""
+    original = INPUT_BT + ".antes-do-mvos"
+    if not liberar:
+        if os.path.exists(original):
+            os.replace(original, INPUT_BT)
+        return
+    try:
+        with open(INPUT_BT) as f:
+            texto = f.read()
+    except FileNotFoundError:
+        texto = "[General]\n"
+    if MARCA_BT in texto:
+        return
+    with open(original, "w") as f:
+        f.write(texto)
+    texto = re.sub(r"(?m)^\s*ClassicBondedOnly\s*=.*\n?", "", texto)
+    if "[General]" not in texto:
+        texto += "\n[General]\n"
+    with open(INPUT_BT, "w") as f:
+        f.write(texto.replace("[General]", f"[General]\n{MARCA_BT}\nClassicBondedOnly=false", 1))
+    os.chmod(INPUT_BT, 0o644)
+
+
+def psmove_parear():
+    no, produto = move_no_cabo()
+    host = adaptador()
+    fd = os.open(no, os.O_RDWR)
+    try:
+        atual = relatorio(fd, 0x07, bytearray([0x04]) + bytearray(15))
+        controle = mac(atual[1:7])
+        if mac(atual[10:16]) != host:
+            novo = bytearray(23)
+            novo[0] = 0x05
+            novo[1:7] = bytes.fromhex(host.replace(":", ""))[::-1]
+            relatorio(fd, 0x06, novo)
+    except OSError:
+        falha("O controle não aceitou o pareamento. Tira o cabo, coloca de novo e tenta.")
+    finally:
+        os.close(fd)
+    base = f"{BT}/{host}"
+    if not os.path.isdir(base):
+        falha("O Bluetooth ainda não está pronto. Espera um pouco e tenta de novo.")
+    sistema("/usr/bin/systemctl", "stop", "bluetooth", tempo=60)
+    try:
+        for pasta in (f"{base}/{controle}", f"{base}/cache"):
+            os.makedirs(pasta, mode=0o700, exist_ok=True)
+        with open(f"{base}/{controle}/info", "w") as f:
+            f.write("[General]\nName=Motion Controller\nClass=0x002508\nSupportedTechnologies=BR/EDR\nTrusted=true\nBlocked=false\n"
+                    "Services=00001124-0000-1000-8000-00805f9b34fb;\n\n[DeviceID]\nSource=1\nVendor=1356\n"
+                    f"Product={produto}\nVersion=1\n")
+        with open(f"{base}/cache/{controle}", "w") as f:
+            f.write("[General]\nName=Motion Controller\n\n[ServiceRecords]\n0x00010000=" + REGISTRO_HID + "\n")
+        liberar_entrada(True)
+    finally:
+        sistema("/usr/bin/systemctl", "start", "bluetooth", tempo=60)
+    print("Pareado", flush=True)
+
+
+def psmove_esquecer():
+    """Apaga os PS Move pareados e devolve a configuracao de seguranca do Bluetooth."""
+    sistema("/usr/bin/systemctl", "stop", "bluetooth", tempo=60)
+    try:
+        for d, ds, ns in os.walk(BT):
+            if "info" in ns:
+                with open(os.path.join(d, "info")) as f:
+                    if "Name=Motion Controller" in f.read():
+                        shutil.rmtree(d)
+        liberar_entrada(False)
+    finally:
+        sistema("/usr/bin/systemctl", "start", "bluetooth", tempo=60)
+
+
 def main():
     a = sys.argv[1:]
     acao, app = (a + ["", ""])[:2]
@@ -585,7 +718,8 @@ def main():
         falha("App inválido.")
     simples = {"backup-ver": backup_ver, "backup-config": backup_config, "backup-iniciar": backup_iniciar, "backup-rodar": backup_rodar,
                "voltar-versao": voltar_versao, "registro-painel": registro_painel, "rede-ligar": rede_ligar, "rede-desligar": rede_desligar,
-               "raiz-listar": raiz_listar, "raiz-gravar": raiz_gravar}
+               "raiz-listar": raiz_listar, "raiz-gravar": raiz_gravar,
+               "psmove-parear": psmove_parear, "psmove-esquecer": psmove_esquecer}
     if acao in simples:
         simples[acao]()
     elif acao == "energia" and app in ("reiniciar", "desligar"):

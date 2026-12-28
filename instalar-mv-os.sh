@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# MV OS 2.2.1 - painel para Ubuntu Server
-# Novidade: Menu do computador organizado: o que é menos usado ficou dentro do Mais
-# Novidade: A tela do PS Move agora segue os enfeites do tema
+# MV OS 2.3.0 - painel para Ubuntu Server
+# Novidade: PS Move: parear pelo Bluetooth direto no painel
+# Novidade: Bateria em % (em degraus) e calibração, com teste dos sensores
 #
 #   Instalar:      sudo bash instalar-mv-os.sh
 #   Atualizar pela rede:  sudo bash instalar-mv-os.sh --repo SEU-USUARIO/mv-os
@@ -26,6 +26,7 @@ if [ "${1:-}" = "--remover" ]; then
     docker ps -aq --filter label=liquidos=1 | xargs -r docker rm -f >/dev/null || true
   fi
   [ ! -x "$PASTA/ajudante.py" ] || "$PASTA/ajudante.py" rede-desligar >/dev/null 2>&1 || true
+  [ ! -f /etc/bluetooth/input.conf.antes-do-mvos ] || "$PASTA/ajudante.py" psmove-esquecer >/dev/null 2>&1 || true
   rm -f /etc/liquidos-repo /etc/systemd/system/liquidos.service /etc/sudoers.d/liquidos /etc/udev/rules.d/99-mvos-psmove.rules
   rm -rf "$PASTA" "$DADOS" /var/lib/liquidos-apps /var/lib/mvos "$PASTA.anterior"
   systemctl daemon-reload
@@ -88,8 +89,8 @@ install -d -o liquidos -g liquidos -m 755 "$RAIZ"
 fi
 mkdir -p "$PASTA"
 cat > "$PASTA/novidades.txt" <<'FIM_MVOS_ARQUIVO'
-Menu do computador organizado: o que é menos usado ficou dentro do Mais
-A tela do PS Move agora segue os enfeites do tema
+PS Move: parear pelo Bluetooth direto no painel
+Bateria em % (em degraus) e calibração, com teste dos sensores
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/server.py" <<'FIM_MVOS_ARQUIVO'
 #!/usr/bin/env python3
@@ -103,7 +104,7 @@ import janela
 import psmove
 import terminal
 
-VERSAO = "2.2.1"
+VERSAO = "2.3.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
@@ -1860,6 +1861,14 @@ class Painel(BaseHTTPRequestHandler):
         try:
             if d.get("acao") == "calibrar":
                 return psmove.calibrar(str(d.get("id", "")))
+            if d.get("acao") == "testar":
+                return psmove.testar(str(d.get("id", "")))
+            if d.get("acao") == "apagar-calibracao":
+                return psmove.apagar_calibracao(str(d.get("id", "")))
+            if d.get("acao") in ("parear", "esquecer"):
+                self.conferir(d.get("senha"))  # mexe na seguranca do Bluetooth
+                ajudante("psmove-" + d["acao"], tempo=900)
+                return
             erro = psmove.mudar(d)
         except ValueError as e:
             raise Erro(str(e))
@@ -2417,6 +2426,7 @@ SYS = "/sys/class/hidraw"
 MODELOS = {0x03D5: "PS Move (PS3)", 0x0C5E: "PS Move (PS4)"}
 PADRAO = {"ligada": False, "cor": "#ff00aa", "brilho": 100, "usar": False}  # usar: so mexe na luz depois que o dono escolher
 BATERIA = {0: "menos de 20%", 1: "20%", 2: "40%", 3: "60%", 4: "80%", 5: "cheia", 0xEE: "carregando", 0xEF: "cheia"}
+NIVEL = {0: 10, 1: 20, 2: 40, 3: 60, 4: 80, 5: 100, 0xEF: 100}  # o controle so informa em degraus
 trava = threading.Lock()
 arquivo = None
 vivos = {}  # controles vistos pelo Bluetooth: id -> (bateria, quando)
@@ -2432,7 +2442,7 @@ def controles():
         except (OSError, ValueError, KeyError):
             continue
         if vendedor == 0x054C and produto in MODELOS:
-            achados.append({"id": n, "chave": u.get("HID_UNIQ") or n, "modelo": MODELOS[produto], "zcm2": produto == 0x0C5E, "ligacao": "bluetooth" if bus == 5 else "usb"})
+            achados.append({"id": n, "chave": (u.get("HID_UNIQ") or n).lower(), "modelo": MODELOS[produto], "zcm2": produto == 0x0C5E, "ligacao": "bluetooth" if bus == 5 else "usb"})
     return achados
 
 
@@ -2526,6 +2536,36 @@ def calibrar(i):
     return r
 
 
+def achar_bluetooth(i):
+    m = next((m for m in controles() if m["id"] == i), None)
+    if not m or m["ligacao"] != "bluetooth":
+        raise ValueError("Isso só funciona com o controle no Bluetooth.")
+    return m
+
+
+def testar(i):
+    """Uma leitura dos sensores, ja descontando a calibracao."""
+    m = achar_bluetooth(i)
+    try:
+        l = amostras(i, 1, 2)
+    except OSError:
+        l = []
+    if not l:
+        raise ValueError("O controle não mandou leitura. Aperta o botão PS e tenta de novo.")
+    zero = ler_tudo().get("calibracao", {}).get(m["chave"], {}).get("giro", [0, 0, 0])
+    return {"acel": vetor(l[0], 13, m["zcm2"]), "giro": [round(v - z) for v, z in zip(vetor(l[0], 25, m["zcm2"]), zero)], "gatilho": l[0][6]}
+
+
+def apagar_calibracao(i):
+    m = next((m for m in controles() if m["id"] == i), None)
+    if not m:
+        raise ValueError("Esse controle não está mais conectado.")
+    with trava:
+        d = ler_tudo()
+        d.get("calibracao", {}).pop(m["chave"], None)
+        gravar(d)
+
+
 def mudar(d):
     with trava:
         t = ler_tudo()
@@ -2547,8 +2587,8 @@ def ver():
     l = []
     for m in controles():
         bat, quando = vivos.get(m["chave"], (None, 0))
-        estado = "carregando pelo cabo" if m["ligacao"] == "usb" else BATERIA.get(bat, "sem leitura") if agora - quando < 30 else "sem leitura"
-        l.append({**m, "bateria": estado, "calibracao": t.get("calibracao", {}).get(m["chave"])})
+        atual = bat if m["ligacao"] == "bluetooth" and agora - quando < 30 else None
+        l.append({**m, "nivel": NIVEL.get(atual), "ultimo": t.get("nivel", {}).get(m["chave"]), "calibracao": t.get("calibracao", {}).get(m["chave"])})
     return {"controles": l, "luz": {**PADRAO, **t.get("luz", {})}}
 
 
@@ -2567,6 +2607,11 @@ def rodar():
                         l = amostras(m["id"], 1, 0.5)
                         if l:
                             vivos[m["chave"]] = (l[0][12], time.time())
+                            if l[0][12] in NIVEL:  # lembra o ultimo nivel pra mostrar quando estiver no cabo
+                                with trava:
+                                    d = ler_tudo()
+                                    d.setdefault("nivel", {})[m["chave"]] = {"pct": NIVEL[l[0][12]], "quando": int(time.time())}
+                                    gravar(d)
             volta += 1
         except (OSError, ValueError, KeyError):
             pass
@@ -2996,19 +3041,29 @@ cat > "$PASTA/psmove.js" <<'FIM_MVOS_ARQUIVO'
 const CORES_MOVE=["#ff0000","#ff7a00","#ffd500","#00ff40","#00e5ff","#0040ff","#8000ff","#ff00aa","#ffffff"];
 async function verPSMove(){
  const r=await api("psmove");if(vista!=="psmove")return;const c=r.luz;
- const mudar=async d=>{await tentar(()=>api("psmove",d));await tentar(verPSMove)};
+ const pedir=async(d,ok)=>{if(await tentar(()=>api("psmove",d),ok))await tentar(verPSMove)};
+ const mudar=d=>pedir(d);
  const cor=el("input",{type:"color",value:c.cor,"aria-label":"Outra cor",onchange:e=>mudar({cor:e.target.value,ligada:true})});
  const brilho=el("input",{type:"range",min:5,max:100,value:c.brilho,"aria-label":"Brilho",onchange:e=>mudar({brilho:+e.target.value})});
  const calibrar=m=>formulario("Calibrar o controle",[el("p",{},"Deixa o controle parado em cima da mesa e não encosta nele por uns segundos.")],"Calibrar",async()=>{await api("psmove",{acao:"calibrar",id:m.id});avisar("Calibrado.");await verPSMove()});
+ const testar=async m=>{const x=await tentar(()=>api("psmove",{acao:"testar",id:m.id}));if(x)abrir(false,el("div.corpo",{},el("h2",{},"Sensores agora"),el("p",{},"Acelerômetro: "+x.acel.join(" · ")),el("p",{},"Giroscópio: "+x.giro.join(" · ")),el("p",{},"Gatilho: "+x.gatilho),el("div.acoes",{},cancelar("Fechar"))))};
+ const comSenha=(titulo,texto,acao,botao,ok)=>{const s=campo("Senha do painel",{type:"password",autocomplete:"current-password"});formulario(titulo,[el("p",{},texto),s],botao,async()=>{await api("psmove",{acao,senha:s.campo.value});avisar(ok);await verPSMove()})};
+ const parear=()=>comSenha("Parear pelo Bluetooth","Deixa o cabo ligado. Pra o PS Move conectar, o servidor passa a aceitar controles Bluetooth sem vínculo, o que deixa ele menos protegido contra aparelhos por perto. Dá pra desfazer em Esquecer controles.","parear","Parear","Pareado. Tira o cabo e aperta o botão PS.");
+ const esquecer=()=>comSenha("Esquecer os PS Move","Apaga o pareamento e volta a proteção do Bluetooth como era antes.","esquecer","Esquecer","Pronto.");
+ const bateria=m=>{const n=m.nivel,u=m.ultimo;return[el("p",{},m.ligacao==="usb"?"No cabo USB · carregando":"No Bluetooth"+(n?"":" · esperando a leitura da bateria")),
+  n&&el("div.linha",{},el("span",{},"Bateria"),el("b",{},n+"%")),n&&el("div.barra",{},el("i",{style:{width:n+"%"}})),
+  !n&&u&&el("p",{},`Última leitura pelo Bluetooth: ${u.pct}% em ${new Date(u.quando*1000).toLocaleString("pt-BR")}`),
+  el("p.sub",{},"O controle informa a bateria em degraus (20, 40, 60, 80 e 100%) e só pelo Bluetooth.")].filter(Boolean)};
+ const acoes=m=>m.ligacao==="bluetooth"?el("div.temas",{},el("button.botao",{onclick:()=>calibrar(m)},"Calibrar"),el("button.botao",{onclick:()=>testar(m)},"Testar sensores"),m.calibracao&&el("button.botao.leve",{onclick:()=>pedir({acao:"apagar-calibracao",id:m.id},"Calibração apagada.")},"Apagar calibração"))
+  :el("div.temas",{},el("button.botao.forte",{onclick:parear},"Parear pelo Bluetooth"),el("small",{},"Pra calibrar e ver a bateria, pareia primeiro."));
  pagina(el("section.heroi",{},el("div",{},el("h1",{},"PS Move"),el("button.botao",{onclick:()=>tentar(verPSMove)},"Atualizar"))),
-  el("div",{id:"move"},r.controles.length?r.controles.map(m=>bloco(m.modelo,null,el("p",{},`${m.ligacao==="usb"?"No cabo USB":"No Bluetooth"} · bateria: ${m.bateria}`),
-   el("p.sub",{},m.calibracao?`Calibrado em ${new Date(m.calibracao.quando*1000).toLocaleString("pt-BR")}`:"Ainda não foi calibrado."),
-   m.ligacao==="bluetooth"?el("button.botao",{onclick:()=>calibrar(m)},"Calibrar"):el("p.sub",{},"Pelo cabo ele carrega e muda de cor. Pra calibrar e ver a porcentagem, precisa estar no Bluetooth.")))
+  el("div",{id:"move"},r.controles.length?r.controles.map(m=>bloco(m.modelo,null,...bateria(m),el("p.sub",{},m.calibracao?`Calibrado em ${new Date(m.calibracao.quando*1000).toLocaleString("pt-BR")}`:"Ainda não foi calibrado."),acoes(m)))
   :el("div.vidro.vazio",{},"Nenhum PS Move conectado. Liga ele no servidor com um cabo de dados e toca em Atualizar."),
   bloco("Luz da esfera",null,el("div.opcoes",{},
    opcao("Luz",grupo(c.ligada?"sim":"nao",[["sim","Ligada"],["nao","Desligada"]],k=>mudar({ligada:k==="sim"}))),
    opcao("Cor",grupo(c.cor,CORES_MOVE.map((k,i)=>[k,["Vermelho","Laranja","Amarelo","Verde","Ciano","Azul","Roxo","Rosa","Branco"][i],k]),k=>mudar({cor:k,ligada:true}))),
-   opcao("Outra cor",cor),opcao("Brilho",brilho),el("small",{},"Com a luz ligada a carga demora um pouco mais.")))));
+   opcao("Outra cor",cor),opcao("Brilho",brilho),el("small",{},"Com a luz ligada a carga demora um pouco mais."))),
+  el("div.temas",{},el("button.botao.leve",{onclick:esquecer},"Esquecer controles pareados"))));
  vestirBlocos();
 }
 FIM_MVOS_ARQUIVO
@@ -3593,6 +3648,139 @@ def raiz_gravar():
     print(json.dumps({"nome": os.path.basename(final)}))
 
 
+# ---------- PS Move no Bluetooth (mesmo metodo do "psmove pair", do psmoveapi) ----------
+BT = "/var/lib/bluetooth"
+INPUT_BT = "/etc/bluetooth/input.conf"
+MARCA_BT = "# MV OS: liberado pro PS Move"
+REGISTRO_HID = (
+    "3601920900000A000100000900013503191124090004350D35061901000900113503190011090006350909656E09006A0901"
+    "000900093508350619112409010009000D350F350D350619010009001335031900110901002513576972656C65737320436F"
+    "6E74726F6C6C65720901012513576972656C65737320436F6E74726F6C6C6572090102251B536F6E7920436F6D7075746572"
+    "20456E7465727461696E6D656E74090200090100090201090100090202080009020308210902042801090205280109020635"
+    "9A35980822259405010904A101A102850175089501150026FF00810375019513150025013500450105091901291381027501"
+    "950D0600FF8103150026FF0005010901A10075089504350046FF0009300931093209358102C0050175089527090181027508"
+    "953009019102750895300901B102C0A1028502750895300901B102C0A10285EE750895300901B102C0A10285EF7508953009"
+    "01B102C0C0090207350835060904090901000902082800090209280109020A280109020B09010009020C093E8009020D2800"
+    "09020E2800")
+
+
+def mac(b):
+    return ":".join(f"{x:02X}" for x in reversed(b))
+
+
+def move_no_cabo():
+    for n in sorted(os.listdir("/sys/class/hidraw")) if os.path.isdir("/sys/class/hidraw") else []:
+        try:
+            with open(f"/sys/class/hidraw/{n}/device/uevent") as f:
+                u = f.read()
+        except OSError:
+            continue
+        m = re.search(r"^HID_ID=0003:0000054C:0000(03D5|0C5E)$", u, re.M)
+        if m:
+            return "/dev/" + n, int(m[1], 16)
+    falha("Liga o PS Move no servidor com um cabo de dados antes de parear.")
+
+
+def relatorio(fd, numero, dados):
+    """HIDIOCSFEATURE (0x06) e HIDIOCGFEATURE (0x07)."""
+    import fcntl
+    fcntl.ioctl(fd, (3 << 30) | (len(dados) << 16) | (ord("H") << 8) | numero, dados, True)
+    return dados
+
+
+def sistema(*args, tempo=600):
+    try:
+        return subprocess.run(args, capture_output=True, text=True, timeout=tempo, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "DEBIAN_FRONTEND": "noninteractive", "LANG": "C"})
+    except (OSError, subprocess.TimeoutExpired):
+        falha("O comando do Bluetooth não respondeu.")
+
+
+def adaptador():
+    if not os.path.exists("/usr/bin/bluetoothctl"):
+        sistema("/usr/bin/apt-get", "update", "-qq")
+        if sistema("/usr/bin/apt-get", "install", "-y", "bluez").returncode:
+            falha("Não deu pra instalar o Bluetooth.")
+    sistema("/usr/bin/systemctl", "start", "bluetooth", tempo=30)
+    sistema("/usr/bin/bluetoothctl", "power", "on", tempo=15)
+    m = re.search(r"^Controller ([0-9A-F:]{17})", sistema("/usr/bin/bluetoothctl", "list", tempo=15).stdout, re.M)
+    if not m:
+        falha("Não achei Bluetooth no servidor. Se ele não tiver, precisa de um adaptador USB.")
+    return m[1]
+
+
+def liberar_entrada(liberar):
+    """O Move conecta sem vinculo, e o BlueZ recusa isso por padrao. Guarda o arquivo original pra desfazer."""
+    original = INPUT_BT + ".antes-do-mvos"
+    if not liberar:
+        if os.path.exists(original):
+            os.replace(original, INPUT_BT)
+        return
+    try:
+        with open(INPUT_BT) as f:
+            texto = f.read()
+    except FileNotFoundError:
+        texto = "[General]\n"
+    if MARCA_BT in texto:
+        return
+    with open(original, "w") as f:
+        f.write(texto)
+    texto = re.sub(r"(?m)^\s*ClassicBondedOnly\s*=.*\n?", "", texto)
+    if "[General]" not in texto:
+        texto += "\n[General]\n"
+    with open(INPUT_BT, "w") as f:
+        f.write(texto.replace("[General]", f"[General]\n{MARCA_BT}\nClassicBondedOnly=false", 1))
+    os.chmod(INPUT_BT, 0o644)
+
+
+def psmove_parear():
+    no, produto = move_no_cabo()
+    host = adaptador()
+    fd = os.open(no, os.O_RDWR)
+    try:
+        atual = relatorio(fd, 0x07, bytearray([0x04]) + bytearray(15))
+        controle = mac(atual[1:7])
+        if mac(atual[10:16]) != host:
+            novo = bytearray(23)
+            novo[0] = 0x05
+            novo[1:7] = bytes.fromhex(host.replace(":", ""))[::-1]
+            relatorio(fd, 0x06, novo)
+    except OSError:
+        falha("O controle não aceitou o pareamento. Tira o cabo, coloca de novo e tenta.")
+    finally:
+        os.close(fd)
+    base = f"{BT}/{host}"
+    if not os.path.isdir(base):
+        falha("O Bluetooth ainda não está pronto. Espera um pouco e tenta de novo.")
+    sistema("/usr/bin/systemctl", "stop", "bluetooth", tempo=60)
+    try:
+        for pasta in (f"{base}/{controle}", f"{base}/cache"):
+            os.makedirs(pasta, mode=0o700, exist_ok=True)
+        with open(f"{base}/{controle}/info", "w") as f:
+            f.write("[General]\nName=Motion Controller\nClass=0x002508\nSupportedTechnologies=BR/EDR\nTrusted=true\nBlocked=false\n"
+                    "Services=00001124-0000-1000-8000-00805f9b34fb;\n\n[DeviceID]\nSource=1\nVendor=1356\n"
+                    f"Product={produto}\nVersion=1\n")
+        with open(f"{base}/cache/{controle}", "w") as f:
+            f.write("[General]\nName=Motion Controller\n\n[ServiceRecords]\n0x00010000=" + REGISTRO_HID + "\n")
+        liberar_entrada(True)
+    finally:
+        sistema("/usr/bin/systemctl", "start", "bluetooth", tempo=60)
+    print("Pareado", flush=True)
+
+
+def psmove_esquecer():
+    """Apaga os PS Move pareados e devolve a configuracao de seguranca do Bluetooth."""
+    sistema("/usr/bin/systemctl", "stop", "bluetooth", tempo=60)
+    try:
+        for d, ds, ns in os.walk(BT):
+            if "info" in ns:
+                with open(os.path.join(d, "info")) as f:
+                    if "Name=Motion Controller" in f.read():
+                        shutil.rmtree(d)
+        liberar_entrada(False)
+    finally:
+        sistema("/usr/bin/systemctl", "start", "bluetooth", tempo=60)
+
+
 def main():
     a = sys.argv[1:]
     acao, app = (a + ["", ""])[:2]
@@ -3600,7 +3788,8 @@ def main():
         falha("App inválido.")
     simples = {"backup-ver": backup_ver, "backup-config": backup_config, "backup-iniciar": backup_iniciar, "backup-rodar": backup_rodar,
                "voltar-versao": voltar_versao, "registro-painel": registro_painel, "rede-ligar": rede_ligar, "rede-desligar": rede_desligar,
-               "raiz-listar": raiz_listar, "raiz-gravar": raiz_gravar}
+               "raiz-listar": raiz_listar, "raiz-gravar": raiz_gravar,
+               "psmove-parear": psmove_parear, "psmove-esquecer": psmove_esquecer}
     if acao in simples:
         simples[acao]()
     elif acao == "energia" and app in ("reiniciar", "desligar"):
