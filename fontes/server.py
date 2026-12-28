@@ -9,7 +9,7 @@ import janela
 import psmove
 import terminal
 
-VERSAO = "2.2.0"
+VERSAO = "2.2.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")

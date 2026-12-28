@@ -113,7 +113,7 @@ function nevar(){
 function vestirBlocos(){nevar();
  const muito=epoca&&V.enfeites!=="pouco",larg=innerWidth>780,k=muito?epoca+larg:"";
  const por=(alvo,cls,f)=>{if(!alvo||(alvo.dataset.enf||"")===k)return;alvo.dataset.enf=k;alvo.querySelector(":scope>."+cls)?.remove();if(!k)return;const[w,h,d]=f(),q=svg(cls,`0 0 ${w} ${h}`,d);q.style.aspectRatio=w+"/"+h;q.onclick=e=>festejar(e.clientX,e.clientY);alvo.append(q)};
- document.querySelectorAll("#casa>.quadro").forEach((b,i)=>por(b,"emcima",()=>EN.topo(epoca,i)));
+ document.querySelectorAll("#casa>.quadro,#move>.quadro").forEach((b,i)=>por(b,"emcima",()=>EN.topo(epoca,i)));
  document.querySelectorAll("#fLogin .canto").forEach((b,i)=>por(b,"emcima",()=>EN.topo(epoca,i)));
  por(document.querySelector("#maquina .pe"),"emcima",()=>EN.topo(epoca,5));
  por(document.querySelector(".heroi>div"),"ilustra",()=>EN.ilustra(epoca,!larg))}
@@ -242,7 +242,7 @@ const campo=(rot,p={})=>{const i=el(p.linhas?"textarea":"input",p.linhas?{rows:p
 const SECOES=[["inicio","Início","inicio"],["arquivos","Arquivos","pasta"],["fotos","Fotos","Fotos"],["musicas","Músicas","Músicas"],["notas","Notas","notas"],["apps","Apps","loja"],["monitor","Monitor","pulso"],["terminal","Terminal","terminal"],["psmove","PS Move","psmove"],["ajustes","Ajustes","ajustes"]];
 const NO_MAIS=["musicas","notas","monitor","terminal","psmove","ajustes"];
 const SO_DONO=["apps","monitor","terminal","psmove"],membro=()=>!!E?.conta;
-function montarMenu(){$("secoes").replaceChildren(...SECOES.filter(s=>!membro()||!SO_DONO.includes(s[0])).map(([k,n,i])=>el("a"+(!membro()&&NO_MAIS.includes(k)?".sogrande":""),{href:"#"+k,"data-k":k},ic(i),n)),membro()?"":el("button",{id:"mais",onclick:abrirMais},ic("menu"),"Mais"))}
+function montarMenu(){$("secoes").replaceChildren(...SECOES.filter(s=>!membro()||!SO_DONO.includes(s[0])).map(([k,n,i])=>el("a"+(!membro()&&NO_MAIS.includes(k)?".sogrande"+(k==="ajustes"?"":".guardado"):""),{href:"#"+k,"data-k":k},ic(i),n)),membro()?"":el("button",{id:"mais",onclick:abrirMais},ic("menu"),"Mais"))}
 function abrirMais(){const l=(h,i,n,cor)=>el("a",{href:h,onclick:fechar},cor?el("span.lad",{style:{background:cor}},ic(i)):ic(i),n);
  abrir(false,el("div.corpo",{},el("h2",{},V.nome),el("div.folha",{},el("button",{onclick:()=>{fechar();buscaRapida()}},ic("lupa"),"Buscar"),l("#musicas","Músicas","Músicas"),l("#notas","notas","Notas"),!membro()&&l("#monitor","pulso","Monitor"),!membro()&&l("#terminal","terminal","Terminal"),!membro()&&l("#psmove","psmove","PS Move"),l("#ajustes","ajustes","Ajustes"+(E.atualizacao.tem?" (tem atualização)":"")),janelas.length>0&&el("p.sub",{},"Apps abertos"),janelas.map(j=>l("#abrir/"+j.id,j.icone,j.nome,j.cor||"#4a5a63"))),el("p.sub",{},`${tam(E.disco.total-E.disco.usado)} livres · versão ${E.versao}`),el("div.acoes",{},cancelar("Fechar"))))}
 const rota=()=>{const[k,...r]=location.hash.slice(1).split("/");if(k==="abrir")return["abrir",r[0]||""];return[SECOES.some(s=>s[0]===k)&&!(membro()&&SO_DONO.includes(k))?k:"inicio",r.map(x=>{try{return decodeURIComponent(x)}catch{return x}}).join("/")]};
@@ -251,7 +251,7 @@ async function mostrar(){
  if($("painel").hidden)return;const[k,r]=rota();vista=k;editando=false;document.documentElement.classList.remove("selecionando");chaves={};chegando=true;
  $("navegador").hidden=k!=="abrir";$("conteudo").hidden=k==="abrir";document.documentElement.classList.toggle("navegando",k==="abrir");if(k!=="abrir"){cheia(false);pintarAbertos()}
  document.querySelectorAll("#secoes a").forEach(a=>a.dataset.k===k?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"));
- titulo();if($("mais"))NO_MAIS.includes(k)?$("mais").setAttribute("aria-current","page"):$("mais").removeAttribute("aria-current");scrollTo(0,0);
+ titulo();if($("mais"))NO_MAIS.includes(k)&&(k!=="ajustes"||innerWidth<=780)?$("mais").setAttribute("aria-current","page"):$("mais").removeAttribute("aria-current");scrollTo(0,0);
  await tentar(()=>({inicio:verInicio,abrir:()=>verJanela(r),arquivos:()=>verArquivos(r),apps:verApps,fotos:verFotos,musicas:verMusicas,notas:()=>verNotas(r),monitor:verMonitor,terminal:verTerminal,psmove:verPSMove,ajustes:verAjustes})[k]())}
 window.onhashchange=mostrar;
 let guardado=null;try{guardado=JSON.parse(mem.ler("visual"))}catch{}

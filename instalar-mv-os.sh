@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# MV OS 2.2.0 - painel para Ubuntu Server
-# Novidade: Central do PS Move: cor, brilho, luz ligada ou desligada, carga e calibração
-# Novidade: Em Arquivos, o botão Pasta raiz deixa enviar direto pro servidor (pede a senha)
-# Novidade: Agora o painel pede a senha toda vez que a página é recarregada
+# MV OS 2.2.1 - painel para Ubuntu Server
+# Novidade: Menu do computador organizado: o que é menos usado ficou dentro do Mais
+# Novidade: A tela do PS Move agora segue os enfeites do tema
 #
 #   Instalar:      sudo bash instalar-mv-os.sh
 #   Atualizar pela rede:  sudo bash instalar-mv-os.sh --repo SEU-USUARIO/mv-os
@@ -89,9 +88,8 @@ install -d -o liquidos -g liquidos -m 755 "$RAIZ"
 fi
 mkdir -p "$PASTA"
 cat > "$PASTA/novidades.txt" <<'FIM_MVOS_ARQUIVO'
-Central do PS Move: cor, brilho, luz ligada ou desligada, carga e calibração
-Em Arquivos, o botão Pasta raiz deixa enviar direto pro servidor (pede a senha)
-Agora o painel pede a senha toda vez que a página é recarregada
+Menu do computador organizado: o que é menos usado ficou dentro do Mais
+A tela do PS Move agora segue os enfeites do tema
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/server.py" <<'FIM_MVOS_ARQUIVO'
 #!/usr/bin/env python3
@@ -105,7 +103,7 @@ import janela
 import psmove
 import terminal
 
-VERSAO = "2.2.0"
+VERSAO = "2.2.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
@@ -3002,15 +3000,16 @@ async function verPSMove(){
  const cor=el("input",{type:"color",value:c.cor,"aria-label":"Outra cor",onchange:e=>mudar({cor:e.target.value,ligada:true})});
  const brilho=el("input",{type:"range",min:5,max:100,value:c.brilho,"aria-label":"Brilho",onchange:e=>mudar({brilho:+e.target.value})});
  const calibrar=m=>formulario("Calibrar o controle",[el("p",{},"Deixa o controle parado em cima da mesa e não encosta nele por uns segundos.")],"Calibrar",async()=>{await api("psmove",{acao:"calibrar",id:m.id});avisar("Calibrado.");await verPSMove()});
- pagina(el("div.topo",{},el("h1",{},"PS Move"),el("button.botao",{onclick:()=>tentar(verPSMove)},"Atualizar")),
-  r.controles.length?r.controles.map(m=>bloco(m.modelo,null,el("p",{},`${m.ligacao==="usb"?"No cabo USB":"No Bluetooth"} · bateria: ${m.bateria}`),
+ pagina(el("section.heroi",{},el("div",{},el("h1",{},"PS Move"),el("button.botao",{onclick:()=>tentar(verPSMove)},"Atualizar"))),
+  el("div",{id:"move"},r.controles.length?r.controles.map(m=>bloco(m.modelo,null,el("p",{},`${m.ligacao==="usb"?"No cabo USB":"No Bluetooth"} · bateria: ${m.bateria}`),
    el("p.sub",{},m.calibracao?`Calibrado em ${new Date(m.calibracao.quando*1000).toLocaleString("pt-BR")}`:"Ainda não foi calibrado."),
    m.ligacao==="bluetooth"?el("button.botao",{onclick:()=>calibrar(m)},"Calibrar"):el("p.sub",{},"Pelo cabo ele carrega e muda de cor. Pra calibrar e ver a porcentagem, precisa estar no Bluetooth.")))
   :el("div.vidro.vazio",{},"Nenhum PS Move conectado. Liga ele no servidor com um cabo de dados e toca em Atualizar."),
   bloco("Luz da esfera",null,el("div.opcoes",{},
    opcao("Luz",grupo(c.ligada?"sim":"nao",[["sim","Ligada"],["nao","Desligada"]],k=>mudar({ligada:k==="sim"}))),
    opcao("Cor",grupo(c.cor,CORES_MOVE.map((k,i)=>[k,["Vermelho","Laranja","Amarelo","Verde","Ciano","Azul","Roxo","Rosa","Branco"][i],k]),k=>mudar({cor:k,ligada:true}))),
-   opcao("Outra cor",cor),opcao("Brilho",brilho),el("small",{},"Com a luz ligada a carga demora um pouco mais."))));
+   opcao("Outra cor",cor),opcao("Brilho",brilho),el("small",{},"Com a luz ligada a carga demora um pouco mais.")))));
+ vestirBlocos();
 }
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/ajudante.py" <<'FIM_MVOS_ARQUIVO'
@@ -4409,6 +4408,12 @@ input[type=datetime-local],input[type=time]{color-scheme:inherit;min-height:44px
 .peca.d1,.pende:nth-of-type(3n+2) .mexe{animation-delay:-.45s!important}
 .peca.d2,.pende:nth-of-type(3n) .mexe{animation-delay:-.9s!important}
 [data-efeitos=normal] #cena .peca{animation:none!important}
+
+/* menu lateral no computador: o que e menos usado fica dentro do Mais, pra nada escorregar pra baixo */
+@media(min-width:781px){#secoes a.guardado{display:none}#secoes button#mais{display:flex;align-items:center;gap:12px;width:100%;color:rgb(var(--t)/.85);padding:10px 12px;border-radius:14px;text-align:left}#secoes button#mais:hover{background:rgb(var(--t)/.08)}#secoes button#mais[aria-current]{background:rgb(var(--t)/.17);font-weight:600}#secoes button#mais.novo svg{color:var(--luz)}
+ [data-menu=baixo] #secoes button#mais{flex-direction:column;gap:3px;width:auto}}
+/* central do PS Move */
+#move{display:grid;gap:16px}[data-epoca][data-enf=muito] #move{gap:52px;padding-top:36px}
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/enfeites.js" <<'FIM_MVOS_ARQUIVO'
 /* desenhos dos temas de epoca. Cada peca: [largura, altura, desenho], com o pe no ponto 0,0 */
@@ -5036,7 +5041,7 @@ function nevar(){
 function vestirBlocos(){nevar();
  const muito=epoca&&V.enfeites!=="pouco",larg=innerWidth>780,k=muito?epoca+larg:"";
  const por=(alvo,cls,f)=>{if(!alvo||(alvo.dataset.enf||"")===k)return;alvo.dataset.enf=k;alvo.querySelector(":scope>."+cls)?.remove();if(!k)return;const[w,h,d]=f(),q=svg(cls,`0 0 ${w} ${h}`,d);q.style.aspectRatio=w+"/"+h;q.onclick=e=>festejar(e.clientX,e.clientY);alvo.append(q)};
- document.querySelectorAll("#casa>.quadro").forEach((b,i)=>por(b,"emcima",()=>EN.topo(epoca,i)));
+ document.querySelectorAll("#casa>.quadro,#move>.quadro").forEach((b,i)=>por(b,"emcima",()=>EN.topo(epoca,i)));
  document.querySelectorAll("#fLogin .canto").forEach((b,i)=>por(b,"emcima",()=>EN.topo(epoca,i)));
  por(document.querySelector("#maquina .pe"),"emcima",()=>EN.topo(epoca,5));
  por(document.querySelector(".heroi>div"),"ilustra",()=>EN.ilustra(epoca,!larg))}
@@ -5165,7 +5170,7 @@ const campo=(rot,p={})=>{const i=el(p.linhas?"textarea":"input",p.linhas?{rows:p
 const SECOES=[["inicio","Início","inicio"],["arquivos","Arquivos","pasta"],["fotos","Fotos","Fotos"],["musicas","Músicas","Músicas"],["notas","Notas","notas"],["apps","Apps","loja"],["monitor","Monitor","pulso"],["terminal","Terminal","terminal"],["psmove","PS Move","psmove"],["ajustes","Ajustes","ajustes"]];
 const NO_MAIS=["musicas","notas","monitor","terminal","psmove","ajustes"];
 const SO_DONO=["apps","monitor","terminal","psmove"],membro=()=>!!E?.conta;
-function montarMenu(){$("secoes").replaceChildren(...SECOES.filter(s=>!membro()||!SO_DONO.includes(s[0])).map(([k,n,i])=>el("a"+(!membro()&&NO_MAIS.includes(k)?".sogrande":""),{href:"#"+k,"data-k":k},ic(i),n)),membro()?"":el("button",{id:"mais",onclick:abrirMais},ic("menu"),"Mais"))}
+function montarMenu(){$("secoes").replaceChildren(...SECOES.filter(s=>!membro()||!SO_DONO.includes(s[0])).map(([k,n,i])=>el("a"+(!membro()&&NO_MAIS.includes(k)?".sogrande"+(k==="ajustes"?"":".guardado"):""),{href:"#"+k,"data-k":k},ic(i),n)),membro()?"":el("button",{id:"mais",onclick:abrirMais},ic("menu"),"Mais"))}
 function abrirMais(){const l=(h,i,n,cor)=>el("a",{href:h,onclick:fechar},cor?el("span.lad",{style:{background:cor}},ic(i)):ic(i),n);
  abrir(false,el("div.corpo",{},el("h2",{},V.nome),el("div.folha",{},el("button",{onclick:()=>{fechar();buscaRapida()}},ic("lupa"),"Buscar"),l("#musicas","Músicas","Músicas"),l("#notas","notas","Notas"),!membro()&&l("#monitor","pulso","Monitor"),!membro()&&l("#terminal","terminal","Terminal"),!membro()&&l("#psmove","psmove","PS Move"),l("#ajustes","ajustes","Ajustes"+(E.atualizacao.tem?" (tem atualização)":"")),janelas.length>0&&el("p.sub",{},"Apps abertos"),janelas.map(j=>l("#abrir/"+j.id,j.icone,j.nome,j.cor||"#4a5a63"))),el("p.sub",{},`${tam(E.disco.total-E.disco.usado)} livres · versão ${E.versao}`),el("div.acoes",{},cancelar("Fechar"))))}
 const rota=()=>{const[k,...r]=location.hash.slice(1).split("/");if(k==="abrir")return["abrir",r[0]||""];return[SECOES.some(s=>s[0]===k)&&!(membro()&&SO_DONO.includes(k))?k:"inicio",r.map(x=>{try{return decodeURIComponent(x)}catch{return x}}).join("/")]};
@@ -5174,7 +5179,7 @@ async function mostrar(){
  if($("painel").hidden)return;const[k,r]=rota();vista=k;editando=false;document.documentElement.classList.remove("selecionando");chaves={};chegando=true;
  $("navegador").hidden=k!=="abrir";$("conteudo").hidden=k==="abrir";document.documentElement.classList.toggle("navegando",k==="abrir");if(k!=="abrir"){cheia(false);pintarAbertos()}
  document.querySelectorAll("#secoes a").forEach(a=>a.dataset.k===k?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"));
- titulo();if($("mais"))NO_MAIS.includes(k)?$("mais").setAttribute("aria-current","page"):$("mais").removeAttribute("aria-current");scrollTo(0,0);
+ titulo();if($("mais"))NO_MAIS.includes(k)&&(k!=="ajustes"||innerWidth<=780)?$("mais").setAttribute("aria-current","page"):$("mais").removeAttribute("aria-current");scrollTo(0,0);
  await tentar(()=>({inicio:verInicio,abrir:()=>verJanela(r),arquivos:()=>verArquivos(r),apps:verApps,fotos:verFotos,musicas:verMusicas,notas:()=>verNotas(r),monitor:verMonitor,terminal:verTerminal,psmove:verPSMove,ajustes:verAjustes})[k]())}
 window.onhashchange=mostrar;
 let guardado=null;try{guardado=JSON.parse(mem.ler("visual"))}catch{}

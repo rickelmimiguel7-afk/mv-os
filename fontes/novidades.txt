@@ -1,3 +1,2 @@
-Central do PS Move: cor, brilho, luz ligada ou desligada, carga e calibração
-Em Arquivos, o botão Pasta raiz deixa enviar direto pro servidor (pede a senha)
-Agora o painel pede a senha toda vez que a página é recarregada
+Menu do computador organizado: o que é menos usado ficou dentro do Mais
+A tela do PS Move agora segue os enfeites do tema

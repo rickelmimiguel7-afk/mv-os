@@ -684,3 +684,9 @@ input[type=datetime-local],input[type=time]{color-scheme:inherit;min-height:44px
 .peca.d1,.pende:nth-of-type(3n+2) .mexe{animation-delay:-.45s!important}
 .peca.d2,.pende:nth-of-type(3n) .mexe{animation-delay:-.9s!important}
 [data-efeitos=normal] #cena .peca{animation:none!important}
+
+/* menu lateral no computador: o que e menos usado fica dentro do Mais, pra nada escorregar pra baixo */
+@media(min-width:781px){#secoes a.guardado{display:none}#secoes button#mais{display:flex;align-items:center;gap:12px;width:100%;color:rgb(var(--t)/.85);padding:10px 12px;border-radius:14px;text-align:left}#secoes button#mais:hover{background:rgb(var(--t)/.08)}#secoes button#mais[aria-current]{background:rgb(var(--t)/.17);font-weight:600}#secoes button#mais.novo svg{color:var(--luz)}
+ [data-menu=baixo] #secoes button#mais{flex-direction:column;gap:3px;width:auto}}
+/* central do PS Move */
+#move{display:grid;gap:16px}[data-epoca][data-enf=muito] #move{gap:52px;padding-top:36px}
