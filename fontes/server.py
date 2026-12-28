@@ -6,9 +6,10 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import janela
+import psmove
 import terminal
 
-VERSAO = "2.1.1"
+VERSAO = "2.2.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
@@ -1289,6 +1290,42 @@ LIVRES = {"/api/" + r for r in ("estado inicio arquivos lixeira enviar papel pas
                                 "compactar extrair tarefa visual senha sair abrir progresso avatar notas musicas").split()}
 
 
+# ---------- pasta raiz do servidor (so o dono, com a senha) ----------
+raiz_aberta = {}  # sessao -> validade
+
+
+def raiz_liberada(chave):
+    if raiz_aberta.get(chave, 0) < time.time():
+        raise Erro("Confirma a senha de novo pra mexer na pasta raiz.", 423)
+
+
+def raiz_gravar(pasta, nome, tam, origem):
+    """Manda o arquivo pro ajudante, que grava como root sem nunca passar por cima de outro."""
+    if TESTE:
+        raise Erro("Essa é a versão de teste, então ela não mexe no servidor de verdade.")
+    p = subprocess.Popen([*AJUDANTE, "raiz-gravar"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        try:
+            p.stdin.write((json.dumps({"pasta": pasta, "nome": nome, "tam": tam}) + "\n").encode())
+            while tam:
+                b = origem.read(min(262144, tam))
+                if not b:
+                    raise ConnectionError
+                p.stdin.write(b)
+                tam -= len(b)
+        except BrokenPipeError:
+            pass  # o ajudante recusou antes do fim: a resposta dele diz o motivo
+        saida, _ = p.communicate(timeout=120)
+    finally:
+        if p.poll() is None:
+            p.kill()
+    texto = saida.decode(errors="replace")
+    if p.returncode:
+        m = re.search(r"^ERRO (.+)", texto, re.M)
+        raise Erro(m[1] if m else "Não deu pra gravar.", 500)
+    return json.loads(texto)
+
+
 class Painel(BaseHTTPRequestHandler):
     server_version = "MVOS"
     sys_version = ""
@@ -1358,7 +1395,7 @@ class Painel(BaseHTTPRequestHandler):
 
     def get(self, rota, q):
         fixos = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/enfeites.js": ("enfeites.js", "text/javascript"), "/extras.js": ("extras.js", "text/javascript"), "/estilo.css": ("estilo.css", "text/css"),
-                 "/terminal.js": ("terminal.js", "text/javascript"), "/xterm.js": ("xterm.js", "text/javascript"), "/xterm-fit.js": ("xterm-fit.js", "text/javascript"), "/xterm.css": ("xterm.css", "text/css")}
+                 "/terminal.js": ("terminal.js", "text/javascript"), "/psmove.js": ("psmove.js", "text/javascript"), "/xterm.js": ("xterm.js", "text/javascript"), "/xterm-fit.js": ("xterm-fit.js", "text/javascript"), "/xterm.css": ("xterm.css", "text/css")}
         if rota in fixos:
             with open(os.path.join(BASE, fixos[rota][0]), "rb") as f:
                 return self.enviar(f.read(), tipo=fixos[rota][1] + "; charset=utf-8")
@@ -1407,6 +1444,11 @@ class Painel(BaseHTTPRequestHandler):
             return self.enviar(fotos())
         if rota == "/api/musicas":
             return self.enviar(musicas())
+        if rota == "/api/psmove":
+            return self.enviar(psmove.ver())
+        if rota == "/api/raiz":
+            raiz_liberada(chave_sessao(self.headers.get("X-Liquid", "")))
+            return self.enviar(ajudante("raiz-listar", entrada=json.dumps({"pasta": q.get("p", "/")}), tempo=60).encode())
         if rota == "/api/notas":
             return self.enviar({"notas": ordem_notas(ler_notas())})
         if rota == "/api/terminal":
@@ -1542,6 +1584,12 @@ class Painel(BaseHTTPRequestHandler):
                 p[nome] = {"r": float(r), "v": int(time.time() * 1000)}
                 salvar_pecas(p)
             return self.enviar({"ok": True})
+        if rota == "/api/raiz":
+            raiz_liberada(chave_sessao(self.headers.get("X-Liquid", "")))
+            n = self.headers.get("Content-Length", "")
+            if not n.isdigit():
+                raise Erro("Faltou o tamanho do arquivo.", 411)
+            return self.enviar(raiz_gravar(q.get("p", "/"), nome_ok(q.get("nome")), int(n), self.rfile))
         if rota != "/api/enviar":
             raise Erro("Não encontrado", 404)
         pasta, nome = caminho(q.get("p")), nome_ok(q.get("nome"))
@@ -1605,6 +1653,7 @@ class Painel(BaseHTTPRequestHandler):
                 "/api/tarefa": self.dispensar, "/api/abrir": self.abrir, "/api/servico": self.servico, "/api/links/criar": self.criar_link,
                 "/api/links/remover": self.remover_link, "/api/pasta": self.pasta, "/api/renomear": self.renomear, "/api/mover": self.mover,
                 "/api/excluir": self.excluir, "/api/lixeira": self.lixeira, "/api/app": self.app, "/api/instalar": self.instalar,
+                "/api/psmove": self.mexer_psmove, "/api/raiz": self.abrir_raiz,
                 "/api/medir": lambda d: tamanhos.ver(True), "/api/limpar": lambda d: {"texto": ajudante("limpar").strip()}}.get(rota)
         if not acao:
             raise Erro("Não encontrado", 404)
@@ -1712,6 +1761,20 @@ class Painel(BaseHTTPRequestHandler):
             sessoes[chave_sessao(t)] = [agora + DURACAO, uid]
             guardar_sessoes()
         self.enviar({"sessao": t})
+
+    def mexer_psmove(self, d):
+        try:
+            if d.get("acao") == "calibrar":
+                return psmove.calibrar(str(d.get("id", "")))
+            erro = psmove.mudar(d)
+        except ValueError as e:
+            raise Erro(str(e))
+        if erro:
+            raise Erro(erro, 500)
+
+    def abrir_raiz(self, d):
+        self.conferir(d.get("senha"))
+        raiz_aberta[chave_sessao(self.headers.get("X-Liquid", ""))] = time.time() + 15 * 60
 
     def terminal(self, d):
         dono, i, acao = chave_sessao(self.headers.get("X-Liquid", "")), str(d.get("id", "")), d.get("acao")
@@ -1967,6 +2030,7 @@ if __name__ == "__main__":
     except (OSError, ValueError):
         pass
     threading.Thread(target=medidor.rodar, daemon=True).start()
+    psmove.iniciar(DADOS)
     cfg = ler_config()
     if not cfg.get("chave"):
         cfg["chave"] = CHAVE.hex()

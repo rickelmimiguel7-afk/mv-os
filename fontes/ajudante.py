@@ -513,13 +513,79 @@ def rede_desligar():
         subprocess.run(["/usr/bin/smbpasswd", "-x", "mvos"], capture_output=True)
 
 
+PROIBIDAS = ("/proc", "/sys", "/dev", "/run", "/opt/liquidos", "/var/lib/liquidos", "/etc/sudoers.d")
+
+
+def pasta_real(p):
+    p = os.path.realpath("/" + str(p).lstrip("/"))
+    if any(p == x or p.startswith(x + "/") for x in PROIBIDAS):
+        falha("Essa pasta é do sistema, o MV OS não mexe nela.")
+    if not os.path.isdir(p):
+        falha("Essa pasta não existe.")
+    return p
+
+
+def raiz_listar():
+    p = pasta_real(json.loads(sys.stdin.read()).get("pasta", "/"))
+    itens = []
+    with os.scandir(p) as it:
+        for e in it:
+            try:
+                e.name.encode()
+                d = e.is_dir()
+                itens.append({"nome": e.name, "pasta": d, "t": 0 if d else e.stat(follow_symlinks=False).st_size})
+            except (OSError, UnicodeEncodeError):
+                continue
+    itens.sort(key=lambda i: (not i["pasta"], i["nome"].lower()))
+    print(json.dumps({"p": p, "itens": itens[:1000]}))
+
+
+def raiz_gravar():
+    """Le uma linha com os dados e depois o arquivo. Nunca sobrescreve."""
+    ent = sys.stdin.buffer
+    d = json.loads(ent.readline(20000))
+    pasta, nome, resta = pasta_real(d["pasta"]), str(d["nome"]), int(d["tam"])
+    if not nome or nome in (".", "..") or "/" in nome or "\0" in nome:
+        falha("Esse nome não pode ser usado.")
+    if resta < 0 or resta > shutil.disk_usage(pasta).free - 1024**3:
+        falha("Não cabe no disco.")
+    base, ext = os.path.splitext(nome)
+    final, i = os.path.join(pasta, nome), 2
+    while True:
+        try:
+            fd = os.open(final, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+            break
+        except FileExistsError:
+            final, i = os.path.join(pasta, f"{base} ({i}){ext}"), i + 1
+    ok = False
+    try:
+        with os.fdopen(fd, "wb") as f:
+            while resta:
+                b = ent.read(min(262144, resta))
+                if not b:
+                    falha("O envio parou no meio.")
+                f.write(b)
+                resta -= len(b)
+            dono = os.stat(pasta).st_uid
+            if dono == 0:  # na pasta do root, o arquivo fica com a conta da pessoa
+                dono = next((u.pw_uid for u in pwd.getpwall() if 1000 <= u.pw_uid < 60000), 0)
+            os.fchown(f.fileno(), dono, pwd.getpwuid(dono).pw_gid)
+            os.fchmod(f.fileno(), 0o644)
+        ok = True
+    finally:
+        if not ok:
+            os.remove(final)
+    print(json.dumps({"nome": os.path.basename(final)}))
+
+
 def main():
     a = sys.argv[1:]
     acao, app = (a + ["", ""])[:2]
     if app and not ID.fullmatch(app):
         falha("App inválido.")
     simples = {"backup-ver": backup_ver, "backup-config": backup_config, "backup-iniciar": backup_iniciar, "backup-rodar": backup_rodar,
-               "voltar-versao": voltar_versao, "registro-painel": registro_painel, "rede-ligar": rede_ligar, "rede-desligar": rede_desligar}
+               "voltar-versao": voltar_versao, "registro-painel": registro_painel, "rede-ligar": rede_ligar, "rede-desligar": rede_desligar,
+               "raiz-listar": raiz_listar, "raiz-gravar": raiz_gravar}
     if acao in simples:
         simples[acao]()
     elif acao == "energia" and app in ("reiniciar", "desligar"):

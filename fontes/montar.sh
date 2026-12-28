@@ -32,7 +32,7 @@ if [ "${1:-}" = "--remover" ]; then
     docker ps -aq --filter label=liquidos=1 | xargs -r docker rm -f >/dev/null || true
   fi
   [ ! -x "$PASTA/ajudante.py" ] || "$PASTA/ajudante.py" rede-desligar >/dev/null 2>&1 || true
-  rm -f /etc/liquidos-repo /etc/systemd/system/liquidos.service /etc/sudoers.d/liquidos
+  rm -f /etc/liquidos-repo /etc/systemd/system/liquidos.service /etc/sudoers.d/liquidos /etc/udev/rules.d/99-mvos-psmove.rules
   rm -rf "$PASTA" "$DADOS" /var/lib/liquidos-apps /var/lib/mvos "$PASTA.anterior"
   systemctl daemon-reload
   userdel liquidos 2>/dev/null || true
@@ -94,7 +94,7 @@ install -d -o liquidos -g liquidos -m 755 "$RAIZ"
 fi
 mkdir -p "$PASTA"
 TOPO
-for f in novidades.txt server.py janela.py terminal.py xterm.js xterm-fit.js xterm.css terminal.js ajudante.py catalogo.json index.html estilo.css enfeites.js extras.js app.js icone.b64; do
+for f in novidades.txt server.py janela.py psmove.py terminal.py xterm.js xterm-fit.js xterm.css terminal.js psmove.js ajudante.py catalogo.json index.html estilo.css enfeites.js extras.js app.js icone.b64; do
   echo "cat > \"\$PASTA/$f\" <<'FIM_MVOS_ARQUIVO'"; cat $f; echo FIM_MVOS_ARQUIVO
 done
 cat <<'BASE'
@@ -123,6 +123,18 @@ FIM
 visudo -cf "$TMP" >/dev/null
 install -m 440 -o root -g root "$TMP" /etc/sudoers.d/liquidos
 rm -f "$TMP"
+
+# PS Move: deixa o painel falar com o controle e nao suspende a porta USB dele
+cat > /etc/udev/rules.d/99-mvos-psmove.rules <<'FIM'
+KERNEL=="hidraw*", KERNELS=="000[35]:054C:03D5.*", GROUP="liquidos", MODE="0660"
+KERNEL=="hidraw*", KERNELS=="000[35]:054C:0C5E.*", GROUP="liquidos", MODE="0660"
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="054c", ATTR{idProduct}=="03d5|0c5e", TEST=="power/control", ATTR{power/control}="on"
+FIM
+if command -v udevadm >/dev/null; then
+  modprobe hid_sony 2>/dev/null || true
+  udevadm control --reload-rules 2>/dev/null || true
+  udevadm trigger --subsystem-match=hidraw --subsystem-match=usb --action=add 2>/dev/null || true
+fi
 
 cat > /etc/systemd/system/liquidos.service <<FIM
 [Unit]

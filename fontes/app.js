@@ -5,6 +5,7 @@ function el(t,p={},...f){const[n,...c]=t.split(".");const e=document.createEleme
  for(const[k,v]of Object.entries(p)){if(k.startsWith("on"))e[k]=v;else if(k==="style")Object.assign(e.style,v);else if(k in e&&!k.includes("-"))e[k]=v;else e.setAttribute(k,v)}
  e.append(...f.flat().filter(x=>x!=null&&x!==false));return e}
 const D={
+ psmove:'<circle cx="12" cy="7" r="4.500"/><path d="M9.500 11.500 10 20a2 2 0 0 0 4 0l.500-8.500M12 14v2"/>',
  inicio:'<path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1Z"/>',pasta:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2.500h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
  loja:'<rect x="4" y="4" width="6.500" height="6.500" rx="1.500"/><rect x="13.500" y="4" width="6.500" height="6.500" rx="1.500"/><rect x="4" y="13.500" width="6.500" height="6.500" rx="1.500"/><path d="M16.750 13.500v6.500M13.500 16.750H20"/>',
  disco:'<rect x="3" y="13" width="18" height="6.500" rx="2"/><path d="m4 13 2.500-7.500h11L20 13M7 16.250h.01M11 16.250h6"/>',ajustes:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
@@ -22,7 +23,7 @@ const D={
 D.filme=D["Vídeos"];D.nota=D["Músicas"];D.papel=D.Documentos;D.Pasta=D.pasta;
 function ic(n){const t=document.createElement("template");t.innerHTML=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${D[n]||D.cubo}</svg>`;return t.content.firstChild}
 const mem={ler(k){try{return localStorage.getItem(k)}catch{return null}},por(k,v){try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch{}}};
-let sessao=mem.ler("sessao"),E=null,catalogo=null,vista="",editando=false,relogio;
+let sessao=null,E=null,catalogo=null,vista="",editando=false,relogio;
 const ocupado=new Set();
 /* visual: fica salvo no servidor, igual em todos os aparelhos */
 let V={},papelUrl="";
@@ -238,12 +239,12 @@ function formulario(titulo,campos,botao,enviar,perigo){
 const campo=(rot,p={})=>{const i=el(p.linhas?"textarea":"input",p.linhas?{rows:p.linhas,...p}:p);const l=el("label",{},rot,i);l.campo=i;return l};
 
 /* navegacao */
-const SECOES=[["inicio","Início","inicio"],["arquivos","Arquivos","pasta"],["fotos","Fotos","Fotos"],["musicas","Músicas","Músicas"],["notas","Notas","notas"],["apps","Apps","loja"],["monitor","Monitor","pulso"],["terminal","Terminal","terminal"],["ajustes","Ajustes","ajustes"]];
-const NO_MAIS=["musicas","notas","monitor","terminal","ajustes"];
-const SO_DONO=["apps","monitor","terminal"],membro=()=>!!E?.conta;
+const SECOES=[["inicio","Início","inicio"],["arquivos","Arquivos","pasta"],["fotos","Fotos","Fotos"],["musicas","Músicas","Músicas"],["notas","Notas","notas"],["apps","Apps","loja"],["monitor","Monitor","pulso"],["terminal","Terminal","terminal"],["psmove","PS Move","psmove"],["ajustes","Ajustes","ajustes"]];
+const NO_MAIS=["musicas","notas","monitor","terminal","psmove","ajustes"];
+const SO_DONO=["apps","monitor","terminal","psmove"],membro=()=>!!E?.conta;
 function montarMenu(){$("secoes").replaceChildren(...SECOES.filter(s=>!membro()||!SO_DONO.includes(s[0])).map(([k,n,i])=>el("a"+(!membro()&&NO_MAIS.includes(k)?".sogrande":""),{href:"#"+k,"data-k":k},ic(i),n)),membro()?"":el("button",{id:"mais",onclick:abrirMais},ic("menu"),"Mais"))}
 function abrirMais(){const l=(h,i,n,cor)=>el("a",{href:h,onclick:fechar},cor?el("span.lad",{style:{background:cor}},ic(i)):ic(i),n);
- abrir(false,el("div.corpo",{},el("h2",{},V.nome),el("div.folha",{},el("button",{onclick:()=>{fechar();buscaRapida()}},ic("lupa"),"Buscar"),l("#musicas","Músicas","Músicas"),l("#notas","notas","Notas"),!membro()&&l("#monitor","pulso","Monitor"),!membro()&&l("#terminal","terminal","Terminal"),l("#ajustes","ajustes","Ajustes"+(E.atualizacao.tem?" (tem atualização)":"")),janelas.length>0&&el("p.sub",{},"Apps abertos"),janelas.map(j=>l("#abrir/"+j.id,j.icone,j.nome,j.cor||"#4a5a63"))),el("p.sub",{},`${tam(E.disco.total-E.disco.usado)} livres · versão ${E.versao}`),el("div.acoes",{},cancelar("Fechar"))))}
+ abrir(false,el("div.corpo",{},el("h2",{},V.nome),el("div.folha",{},el("button",{onclick:()=>{fechar();buscaRapida()}},ic("lupa"),"Buscar"),l("#musicas","Músicas","Músicas"),l("#notas","notas","Notas"),!membro()&&l("#monitor","pulso","Monitor"),!membro()&&l("#terminal","terminal","Terminal"),!membro()&&l("#psmove","psmove","PS Move"),l("#ajustes","ajustes","Ajustes"+(E.atualizacao.tem?" (tem atualização)":"")),janelas.length>0&&el("p.sub",{},"Apps abertos"),janelas.map(j=>l("#abrir/"+j.id,j.icone,j.nome,j.cor||"#4a5a63"))),el("p.sub",{},`${tam(E.disco.total-E.disco.usado)} livres · versão ${E.versao}`),el("div.acoes",{},cancelar("Fechar"))))}
 const rota=()=>{const[k,...r]=location.hash.slice(1).split("/");if(k==="abrir")return["abrir",r[0]||""];return[SECOES.some(s=>s[0]===k)&&!(membro()&&SO_DONO.includes(k))?k:"inicio",r.map(x=>{try{return decodeURIComponent(x)}catch{return x}}).join("/")]};
 const irPara=p=>location.hash="arquivos"+(p?"/"+p.split("/").map(encodeURIComponent).join("/"):"");
 async function mostrar(){
@@ -251,7 +252,7 @@ async function mostrar(){
  $("navegador").hidden=k!=="abrir";$("conteudo").hidden=k==="abrir";document.documentElement.classList.toggle("navegando",k==="abrir");if(k!=="abrir"){cheia(false);pintarAbertos()}
  document.querySelectorAll("#secoes a").forEach(a=>a.dataset.k===k?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"));
  titulo();if($("mais"))NO_MAIS.includes(k)?$("mais").setAttribute("aria-current","page"):$("mais").removeAttribute("aria-current");scrollTo(0,0);
- await tentar(()=>({inicio:verInicio,abrir:()=>verJanela(r),arquivos:()=>verArquivos(r),apps:verApps,fotos:verFotos,musicas:verMusicas,notas:()=>verNotas(r),monitor:verMonitor,terminal:verTerminal,ajustes:verAjustes})[k]())}
+ await tentar(()=>({inicio:verInicio,abrir:()=>verJanela(r),arquivos:()=>verArquivos(r),apps:verApps,fotos:verFotos,musicas:verMusicas,notas:()=>verNotas(r),monitor:verMonitor,terminal:verTerminal,psmove:verPSMove,ajustes:verAjustes})[k]())}
 window.onhashchange=mostrar;
 let guardado=null;try{guardado=JSON.parse(mem.ler("visual"))}catch{}
 aplicar(guardado||{nome:"MV OS",modo:"escuro",fundo:"mare",cores:["#0e5d66","#7d3b30","#0a3a50"],destaque:"#ffd3a0",vidro:50,escurecer:30,cantos:22,icones:"m",menu:"lado",fonte:"padrao",epoca:"auto",hora:"auto",enfeites:"muito"});
@@ -441,6 +442,7 @@ let modoArq=mem.ler("modoArq")==="grade"?"grade":"lista";
 let P="",itens=[],livre=0,sel=new Set();
 async function verArquivos(p){
  if(p===".lixeira")return verLixeira();
+ if(p===".raiz"||p.startsWith(".raiz/"))return verRaiz(p.slice(6));
  if(p.startsWith(".busca/"))return verBusca(p.slice(7));
  const r=await api("arquivos?p="+encodeURIComponent(p));P=r.p;itens=r.itens;livre=r.livre;sel.clear();desenharArquivos()}
 async function verBusca(q){
@@ -466,7 +468,7 @@ function opcoes(i){sel=new Set([i.p]);const ac=acoesDe(i);sel.clear();
 const caixinha=i=>el("label",{},el("input",{type:"checkbox","aria-label":"Selecionar "+i.nome,onchange:e=>{e.target.checked?sel.add(i.p):sel.delete(i.p);marcar()}}));
 function desenharArquivos(){
  const editaveis=itens.filter(i=>!i.fixa);
- pagina(el("div",{id:"tarefa",className:"vidro",hidden:true}),el("div.topo",{},migalhas(),caixaBusca(),el("div.par2",{role:"group","aria-label":"Jeito de mostrar"},[["lista","Lista"],["grade","Grade"]].map(([k,n])=>el("button.botao",{"aria-pressed":modoArq===k,"aria-label":n,title:n,onclick:()=>{modoArq=k;mem.por("modoArq",k);desenharArquivos()}},ic(k)))),el("button.botao.leve.so",{onclick:()=>irPara(".lixeira")},ic("lixo"),el("span",{},"Lixeira")),el("button.botao.so",{onclick:criar},ic("mais"),el("span",{},"Adicionar")),el("button.botao.forte.fab",{onclick:()=>$("escolher").click()},ic("enviar"),"Enviar")),
+ pagina(el("div",{id:"tarefa",className:"vidro",hidden:true}),el("div.topo",{},migalhas(),caixaBusca(),el("div.par2",{role:"group","aria-label":"Jeito de mostrar"},[["lista","Lista"],["grade","Grade"]].map(([k,n])=>el("button.botao",{"aria-pressed":modoArq===k,"aria-label":n,title:n,onclick:()=>{modoArq=k;mem.por("modoArq",k);desenharArquivos()}},ic(k)))),el("button.botao.leve.so",{onclick:()=>irPara(".lixeira")},ic("lixo"),el("span",{},"Lixeira")),!membro()&&el("button.botao.leve.so",{onclick:()=>irPara(".raiz")},ic("disco"),el("span",{},"Pasta raiz")),el("button.botao.so",{onclick:criar},ic("mais"),el("span",{},"Adicionar")),el("button.botao.forte.fab",{onclick:()=>$("escolher").click()},ic("enviar"),"Enviar")),
   el("div",{id:"barraSel"}),
   itens.length&&modoArq==="grade"?el("div.grade",{},itens.map(i=>el("div.arq.cartao",{"data-p":i.p},!i.fixa&&caixinha(i),!i.fixa&&trespontos(i),el("button.abre",{title:i.nome,onclick:()=>tocar(i)},ladrilho(i,true),el("span.nome",{},i.nome),el("small",{},i.pasta?"Pasta":tam(i.t))))))
   :itens.length?el("div.vidro.tabela",{},
@@ -549,21 +551,30 @@ async function verLixeira(){
   l.length?el("div.vidro.lista",{},l.map(i=>el("div.item",{},el("div.nome",{},i.nome,el("small",{},`Estava em ${i.de==="."?"Meus arquivos":i.de} · ${data(i.quando)}`)),el("button.botao",{onclick:acao(i,"restaurar","Restaurado.")},"Restaurar"),el("button.botao.leve",{onclick:()=>formulario(`Apagar “${i.nome}” pra sempre?`,[el("p",{},"Não dá pra desfazer.")],"Apagar",async()=>{await api("lixeira",{acao:"apagar",id:i.id});await verLixeira()},true)},"Apagar"))))
   :el("div.vidro.vazio",{},"A lixeira está vazia."))}
 
+/* pasta raiz do servidor: so o dono, confirmando a senha. So envia e olha, nao apaga */
+async function verRaiz(p){
+ let r;P=".raiz-fechada";
+ try{r=await api("raiz?p="+encodeURIComponent("/"+p))}catch(x){
+  pagina(el("div.topo",{},el("h1",{},"Pasta raiz"),el("button.botao",{onclick:()=>irPara("")},"Voltar")),el("div.vidro.convite.alto",{},ic("disco"),el("p",{},x.message),el("button.botao.forte",{onclick:()=>{const s=campo("Senha do painel",{type:"password",autocomplete:"current-password"});formulario("Abrir a pasta raiz",[el("p",{},"Aqui são os arquivos do sistema do servidor. Fica aberta por 15 minutos."),s],"Abrir",async()=>{await api("raiz",{senha:s.campo.value});await verRaiz(p)},true)}},"Digitar a senha")));return}
+ p=r.p.slice(1);P=".raiz/"+p;const ps=p?p.split("/"):[],vai=c=>irPara(".raiz"+(c?"/"+c:""));
+ pagina(el("div.topo",{},el("div.migalhas",{},el("button",{onclick:()=>vai("")},"/"),ps.map((n,i)=>[i?"/":"",el("button",{onclick:()=>vai(ps.slice(0,i+1).join("/"))},n)])),el("button.botao",{onclick:()=>irPara("")},"Meus arquivos"),el("button.botao.forte.fab",{onclick:()=>$("escolher").click()},ic("enviar"),"Enviar aqui")),
+  el("div.vidro.lista",{},r.itens.length?r.itens.map(i=>el("div.item",{},el("div.nome",{},i.pasta?el("button.botao.leve",{onclick:()=>vai([...ps,i.nome].join("/"))},ic("pasta"),i.nome):i.nome,el("small",{},i.pasta?"Pasta":tam(i.t))))):el("p.sub",{},"Pasta vazia.")))}
+
 /* envio de arquivos: um de cada vez, pra nao pesar no servidor */
 const fila=[];let enviando=false;
-function enfileirar(arqs){const p=P.startsWith(".")?"":P;for(const a of arqs){const f=a.f||a,sub=a.sub??(f.webkitRelativePath||"").split("/").slice(0,-1).join("/");fila.push({f,p,sub,pct:0,st:"espera"})};desenharEnvios();proximo()}
+function enfileirar(arqs){const raiz=P===".raiz"||P.startsWith(".raiz/"),p=raiz?"/"+P.slice(6):P.startsWith(".")?"":P;for(const a of arqs){const f=a.f||a,sub=raiz?"":a.sub??(f.webkitRelativePath||"").split("/").slice(0,-1).join("/");fila.push({f,p,sub,raiz,pct:0,st:"espera"})};desenharEnvios();proximo()}
 async function proximo(){
  if(enviando)return;const t=fila.find(x=>x.st==="espera");if(!t){return}
  enviando=true;t.st="indo";
- await new Promise(ok=>{const x=t.x=new XMLHttpRequest();x.open("PUT",`/api/enviar?p=${encodeURIComponent(t.p)}&nome=${encodeURIComponent(t.f.name)}&data=${Math.floor(t.f.lastModified/1000)}${t.sub?"&sub="+encodeURIComponent(t.sub):""}`);
+ await new Promise(ok=>{const x=t.x=new XMLHttpRequest();x.open("PUT",`/api/${t.raiz?"raiz":"enviar"}?p=${encodeURIComponent(t.p)}&nome=${encodeURIComponent(t.f.name)}&data=${Math.floor(t.f.lastModified/1000)}${t.sub?"&sub="+encodeURIComponent(t.sub):""}`);
   x.setRequestHeader("X-Liquid",sessao||"");x.setRequestHeader("Content-Type","application/octet-stream");
   x.upload.onprogress=e=>{t.pct=e.total?100*e.loaded/e.total:100;desenharEnvios()};
   x.onload=()=>{if(x.status===200)t.st="ok";else{t.st="erro";try{t.erro=JSON.parse(x.response).erro}catch{t.erro="Não deu pra enviar."}if(x.status===401)telaLogin()}ok()};
   x.onerror=()=>{t.st="erro";t.erro="A conexão caiu no meio do envio.";ok()};x.onabort=()=>{t.st="erro";t.erro="Cancelado.";ok()};
-  if(t.f.size>livre&&livre){t.st="erro";t.erro="Não cabe no servidor.";return ok()}
+  if(!t.raiz&&t.f.size>livre&&livre){t.st="erro";t.erro="Não cabe no servidor.";return ok()}
   x.send(t.f)});
  enviando=false;desenharEnvios();
- if(t.st==="ok"&&!fila.some(x=>x.st==="espera")){if(vista==="arquivos"&&t.p===P&&!sel.size)tentar(recarregar);if(vista==="fotos"&&!caixa.open)tentar(verFotos);if(vista==="inicio")carregarCasa()}
+ if(t.st==="ok"&&!fila.some(x=>x.st==="espera")){if(t.raiz&&vista==="arquivos"&&P.startsWith(".raiz"))tentar(recarregar);if(vista==="arquivos"&&t.p===P&&!sel.size)tentar(recarregar);if(vista==="fotos"&&!caixa.open)tentar(verFotos);if(vista==="inicio")carregarCasa()}
  proximo()}
 function desenharEnvios(){
  const c=$("envios"),falta=fila.filter(t=>t.st==="espera"||t.st==="indo").length;c.hidden=!fila.length;if(!fila.length)return c.replaceChildren();
@@ -574,7 +585,7 @@ function desenharEnvios(){
 $("escolher").onchange=$("escolherFotos").onchange=$("escolherPasta").onchange=e=>{enfileirar([...e.target.files]);e.target.value=""};
 async function abrirPasta(ent,sub){const l=[];if(ent.isFile){l.push({f:await new Promise((a,b)=>ent.file(a,b)),sub});return l}
  const lei=ent.createReader(),cam=sub?sub+"/"+ent.name:ent.name;for(;;){const x=await new Promise((a,b)=>lei.readEntries(a,b));if(!x.length)return l;for(const e of x)l.push(...await abrirPasta(e,cam))}}
-const temArquivo=e=>vista==="arquivos"&&!P.startsWith(".lixeira")&&!P.startsWith(".busca/")&&[...e.dataTransfer?.types||[]].includes("Files");
+const temArquivo=e=>vista==="arquivos"&&!P.startsWith(".lixeira")&&P!==".raiz-fechada"&&!P.startsWith(".busca/")&&[...e.dataTransfer?.types||[]].includes("Files");
 addEventListener("dragover",e=>{if([...e.dataTransfer?.types||[]].includes("Files"))e.preventDefault();if(temArquivo(e))$("conteudo").classList.add("soltar")});
 addEventListener("dragleave",e=>{if(!e.relatedTarget)$("conteudo").classList.remove("soltar")});
 addEventListener("drop",e=>{if([...e.dataTransfer?.types||[]].includes("Files"))e.preventDefault();$("conteudo").classList.remove("soltar");if(!temArquivo(e))return;
@@ -803,19 +814,13 @@ function pintarLogin(){
  if(epoca&&V.enfeites!=="pouco"){$("cara").append(coroa());const c=EPOCAS[epoca].chapeu;if(c)$("cara").append(svg("gorro","0 0 24 20",CHAPEUS[c]))}
  vestirBlocos()}
 function mostrarLogin(p){porta=p;$("painel").hidden=true;$("login").hidden=false;$("erroLogin").textContent="";$("usuario").value=p==="outra"?"":perfil.c||"dono";$("senha").value="";pintarLogin();ceu.ligar();$(p==="entrar"?"bEntrar":p==="senha"?"senha":"usuario").focus({preventScroll:true})}
-function telaLogin(){fecharTodas();pararMusica();descartarProva();cheia(false);clearInterval(relogio);sessao=null;mem.por("sessao",null);if(caixa.open)fechar();E=null;mostrarLogin(perfil?"senha":"outra")}
+function telaLogin(){fecharTodas();pararMusica();descartarProva();cheia(false);clearInterval(relogio);sessao=null;if(caixa.open)fechar();E=null;mostrarLogin(perfil?"senha":"outra")}
 $("outraConta").onclick=()=>mostrarLogin(porta!=="outra"?"outra":sessao?"entrar":"senha");
 $("fotoLogin").onclick=()=>$("escolherAvatar").click();
 $("escolherAvatar").onchange=async e=>{const f=e.target.files[0];e.target.value="";if(!f)return;
  await tentar(async()=>{const im=await createImageBitmap(f).catch(()=>{throw new Error("Essa imagem não abriu. Tenta uma foto JPG ou PNG.")}),q=Math.min(im.width,im.height),c=el("canvas",{width:384,height:384}),x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,384,384);x.imageSmoothingQuality="high";x.drawImage(im,(im.width-q)/2,(im.height-q)/2,q,q,0,0,384,384);
   const b=await new Promise(r=>c.toBlob(r,"image/jpeg",.88)),r=await fetch("/api/avatar",{method:"PUT",headers:{"X-Liquid":sessao||""},body:b}),j=await r.json();if(r.status===401)telaLogin();if(!r.ok)throw new Error(r.status===401?"Entra de novo com a senha.":j.erro);
   if($("painel").hidden)lembrar(await api("estado"));else{await atualizar();if(vista==="ajustes")await verAjustes()}},"Foto do perfil trocada.")};
-/* confere a sessao por tras, pra ja pedir a senha se ela venceu e pegar o tema e a foto mais novos */
-async function abrirPorta(){
- if(!perfil){perfil={n:V.apelido||"MV",c:"",v:"",f:""}}
- mostrarLogin("entrar");let r;try{r=await fetch("/api/estado",{headers:{"X-Liquid":sessao}})}catch{return}
- if(!$("painel").hidden)return;if(r.status===401)return telaLogin();if(!r.ok)return;
- const e=await r.json();if(!$("painel").hidden)return;versaoPagina||=e.versao;aplicarPecas(e);aplicar(e.visual,e.papel);lembrar(e);pintarLogin()}
 async function comecar(){chegou(await api("estado"));versaoPagina||=E.versao;$("login").hidden=true;$("painel").hidden=false;await mostrar();pintar();if(mem.ler("atualizou")){mem.por("atualizou",null);novidades()}let falhou=0;clearInterval(relogio);
  relogio=setInterval(()=>{if(document.hidden||atualizando||!(["inicio","apps","ajustes"].includes(vista)||E?.tarefa))return;atualizar().then(()=>falhou=0,()=>{if(++falhou===3&&!$("painel").hidden)avisar("Sem conexão com o servidor. Tentando de novo…")})},3000)}
 if(!V.nome)V={nome:"MV OS"};
@@ -823,8 +828,11 @@ const comemorar=()=>{if(!epoca)return;const r=$("fLogin").getBoundingClientRect(
 $("fLogin").onsubmit=async ev=>{ev.preventDefault();$("erroLogin").textContent="";
  if(porta==="entrar"){const b=$("bEntrar");b.disabled=true;try{comemorar();await comecar()}catch(e){if(sessao)$("erroLogin").textContent=e.message}finally{b.disabled=false}return}
  try{const r=await fetch("/api/entrar",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({usuario:$("usuario").value,senha:$("senha").value})}),j=await r.json();if(!r.ok)throw new Error(j.erro);
-  sessao=j.sessao;mem.por("sessao",sessao);$("senha").value="";comemorar();await comecar()}catch(e){$("erroLogin").textContent=e.message||"Não deu pra entrar.";$("senha").select()}};
-sessao?abrirPorta():telaLogin();
+  sessao=j.sessao;$("senha").value="";comemorar();await comecar()}catch(e){$("erroLogin").textContent=e.message||"Não deu pra entrar.";$("senha").select()}};
+/* toda vez que a pagina carrega, pede a senha. Encerra a sessao que versoes antigas deixavam guardada no aparelho */
+const velha=mem.ler("sessao");
+if(velha){mem.por("sessao",null);fetch("/api/sair",{method:"POST",headers:{"X-Liquid":velha},body:"{}"}).catch(()=>{})}
+telaLogin();
 
 /* teclado do celular: a janela sobe junto em vez de ficar escondida atras dele */
 if(window.visualViewport){const f=()=>document.documentElement.style.setProperty("--teclado",Math.max(0,innerHeight-visualViewport.height-visualViewport.offsetTop)+"px");visualViewport.addEventListener("resize",f);visualViewport.addEventListener("scroll",f)}

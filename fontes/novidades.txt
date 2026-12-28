@@ -1,2 +1,3 @@
-Cada tema de época ganhou o próprio movimento: a rena galopa, o coelho pula, o fantasma assombra, o surdo bate
-O cenário de baixo se mexe no modo Completo, em Ajustes > Aparência > Efeitos
+Central do PS Move: cor, brilho, luz ligada ou desligada, carga e calibração
+Em Arquivos, o botão Pasta raiz deixa enviar direto pro servidor (pede a senha)
+Agora o painel pede a senha toda vez que a página é recarregada

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# MV OS 2.1.1 - painel para Ubuntu Server
-# Novidade: Cada tema de época ganhou o próprio movimento: a rena galopa, o coelho pula, o fantasma assombra, o surdo bate
-# Novidade: O cenário de baixo se mexe no modo Completo, em Ajustes > Aparência > Efeitos
+# MV OS 2.2.0 - painel para Ubuntu Server
+# Novidade: Central do PS Move: cor, brilho, luz ligada ou desligada, carga e calibração
+# Novidade: Em Arquivos, o botão Pasta raiz deixa enviar direto pro servidor (pede a senha)
+# Novidade: Agora o painel pede a senha toda vez que a página é recarregada
 #
 #   Instalar:      sudo bash instalar-mv-os.sh
 #   Atualizar pela rede:  sudo bash instalar-mv-os.sh --repo SEU-USUARIO/mv-os
@@ -26,7 +27,7 @@ if [ "${1:-}" = "--remover" ]; then
     docker ps -aq --filter label=liquidos=1 | xargs -r docker rm -f >/dev/null || true
   fi
   [ ! -x "$PASTA/ajudante.py" ] || "$PASTA/ajudante.py" rede-desligar >/dev/null 2>&1 || true
-  rm -f /etc/liquidos-repo /etc/systemd/system/liquidos.service /etc/sudoers.d/liquidos
+  rm -f /etc/liquidos-repo /etc/systemd/system/liquidos.service /etc/sudoers.d/liquidos /etc/udev/rules.d/99-mvos-psmove.rules
   rm -rf "$PASTA" "$DADOS" /var/lib/liquidos-apps /var/lib/mvos "$PASTA.anterior"
   systemctl daemon-reload
   userdel liquidos 2>/dev/null || true
@@ -88,8 +89,9 @@ install -d -o liquidos -g liquidos -m 755 "$RAIZ"
 fi
 mkdir -p "$PASTA"
 cat > "$PASTA/novidades.txt" <<'FIM_MVOS_ARQUIVO'
-Cada tema de época ganhou o próprio movimento: a rena galopa, o coelho pula, o fantasma assombra, o surdo bate
-O cenário de baixo se mexe no modo Completo, em Ajustes > Aparência > Efeitos
+Central do PS Move: cor, brilho, luz ligada ou desligada, carga e calibração
+Em Arquivos, o botão Pasta raiz deixa enviar direto pro servidor (pede a senha)
+Agora o painel pede a senha toda vez que a página é recarregada
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/server.py" <<'FIM_MVOS_ARQUIVO'
 #!/usr/bin/env python3
@@ -100,9 +102,10 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import janela
+import psmove
 import terminal
 
-VERSAO = "2.1.1"
+VERSAO = "2.2.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DADOS = os.environ.get("LIQUID_DADOS", "/var/lib/liquidos")
 CONFIG = os.path.join(DADOS, "config.json")
@@ -1383,6 +1386,42 @@ LIVRES = {"/api/" + r for r in ("estado inicio arquivos lixeira enviar papel pas
                                 "compactar extrair tarefa visual senha sair abrir progresso avatar notas musicas").split()}
 
 
+# ---------- pasta raiz do servidor (so o dono, com a senha) ----------
+raiz_aberta = {}  # sessao -> validade
+
+
+def raiz_liberada(chave):
+    if raiz_aberta.get(chave, 0) < time.time():
+        raise Erro("Confirma a senha de novo pra mexer na pasta raiz.", 423)
+
+
+def raiz_gravar(pasta, nome, tam, origem):
+    """Manda o arquivo pro ajudante, que grava como root sem nunca passar por cima de outro."""
+    if TESTE:
+        raise Erro("Essa é a versão de teste, então ela não mexe no servidor de verdade.")
+    p = subprocess.Popen([*AJUDANTE, "raiz-gravar"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        try:
+            p.stdin.write((json.dumps({"pasta": pasta, "nome": nome, "tam": tam}) + "\n").encode())
+            while tam:
+                b = origem.read(min(262144, tam))
+                if not b:
+                    raise ConnectionError
+                p.stdin.write(b)
+                tam -= len(b)
+        except BrokenPipeError:
+            pass  # o ajudante recusou antes do fim: a resposta dele diz o motivo
+        saida, _ = p.communicate(timeout=120)
+    finally:
+        if p.poll() is None:
+            p.kill()
+    texto = saida.decode(errors="replace")
+    if p.returncode:
+        m = re.search(r"^ERRO (.+)", texto, re.M)
+        raise Erro(m[1] if m else "Não deu pra gravar.", 500)
+    return json.loads(texto)
+
+
 class Painel(BaseHTTPRequestHandler):
     server_version = "MVOS"
     sys_version = ""
@@ -1452,7 +1491,7 @@ class Painel(BaseHTTPRequestHandler):
 
     def get(self, rota, q):
         fixos = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/enfeites.js": ("enfeites.js", "text/javascript"), "/extras.js": ("extras.js", "text/javascript"), "/estilo.css": ("estilo.css", "text/css"),
-                 "/terminal.js": ("terminal.js", "text/javascript"), "/xterm.js": ("xterm.js", "text/javascript"), "/xterm-fit.js": ("xterm-fit.js", "text/javascript"), "/xterm.css": ("xterm.css", "text/css")}
+                 "/terminal.js": ("terminal.js", "text/javascript"), "/psmove.js": ("psmove.js", "text/javascript"), "/xterm.js": ("xterm.js", "text/javascript"), "/xterm-fit.js": ("xterm-fit.js", "text/javascript"), "/xterm.css": ("xterm.css", "text/css")}
         if rota in fixos:
             with open(os.path.join(BASE, fixos[rota][0]), "rb") as f:
                 return self.enviar(f.read(), tipo=fixos[rota][1] + "; charset=utf-8")
@@ -1501,6 +1540,11 @@ class Painel(BaseHTTPRequestHandler):
             return self.enviar(fotos())
         if rota == "/api/musicas":
             return self.enviar(musicas())
+        if rota == "/api/psmove":
+            return self.enviar(psmove.ver())
+        if rota == "/api/raiz":
+            raiz_liberada(chave_sessao(self.headers.get("X-Liquid", "")))
+            return self.enviar(ajudante("raiz-listar", entrada=json.dumps({"pasta": q.get("p", "/")}), tempo=60).encode())
         if rota == "/api/notas":
             return self.enviar({"notas": ordem_notas(ler_notas())})
         if rota == "/api/terminal":
@@ -1636,6 +1680,12 @@ class Painel(BaseHTTPRequestHandler):
                 p[nome] = {"r": float(r), "v": int(time.time() * 1000)}
                 salvar_pecas(p)
             return self.enviar({"ok": True})
+        if rota == "/api/raiz":
+            raiz_liberada(chave_sessao(self.headers.get("X-Liquid", "")))
+            n = self.headers.get("Content-Length", "")
+            if not n.isdigit():
+                raise Erro("Faltou o tamanho do arquivo.", 411)
+            return self.enviar(raiz_gravar(q.get("p", "/"), nome_ok(q.get("nome")), int(n), self.rfile))
         if rota != "/api/enviar":
             raise Erro("Não encontrado", 404)
         pasta, nome = caminho(q.get("p")), nome_ok(q.get("nome"))
@@ -1699,6 +1749,7 @@ class Painel(BaseHTTPRequestHandler):
                 "/api/tarefa": self.dispensar, "/api/abrir": self.abrir, "/api/servico": self.servico, "/api/links/criar": self.criar_link,
                 "/api/links/remover": self.remover_link, "/api/pasta": self.pasta, "/api/renomear": self.renomear, "/api/mover": self.mover,
                 "/api/excluir": self.excluir, "/api/lixeira": self.lixeira, "/api/app": self.app, "/api/instalar": self.instalar,
+                "/api/psmove": self.mexer_psmove, "/api/raiz": self.abrir_raiz,
                 "/api/medir": lambda d: tamanhos.ver(True), "/api/limpar": lambda d: {"texto": ajudante("limpar").strip()}}.get(rota)
         if not acao:
             raise Erro("Não encontrado", 404)
@@ -1806,6 +1857,20 @@ class Painel(BaseHTTPRequestHandler):
             sessoes[chave_sessao(t)] = [agora + DURACAO, uid]
             guardar_sessoes()
         self.enviar({"sessao": t})
+
+    def mexer_psmove(self, d):
+        try:
+            if d.get("acao") == "calibrar":
+                return psmove.calibrar(str(d.get("id", "")))
+            erro = psmove.mudar(d)
+        except ValueError as e:
+            raise Erro(str(e))
+        if erro:
+            raise Erro(erro, 500)
+
+    def abrir_raiz(self, d):
+        self.conferir(d.get("senha"))
+        raiz_aberta[chave_sessao(self.headers.get("X-Liquid", ""))] = time.time() + 15 * 60
 
     def terminal(self, d):
         dono, i, acao = chave_sessao(self.headers.get("X-Liquid", "")), str(d.get("id", "")), d.get("acao")
@@ -2061,6 +2126,7 @@ if __name__ == "__main__":
     except (OSError, ValueError):
         pass
     threading.Thread(target=medidor.rodar, daemon=True).start()
+    psmove.iniciar(DADOS)
     cfg = ler_config()
     if not cfg.get("chave"):
         cfg["chave"] = CHAVE.hex()
@@ -2343,6 +2409,175 @@ def abrir(porta, seguro, painel):
         if porta not in pontes:
             pontes[porta] = Ponte(porta, seguro, painel)
         return pontes[porta].porta
+FIM_MVOS_ARQUIVO
+cat > "$PASTA/psmove.py" <<'FIM_MVOS_ARQUIVO'
+"""Central do PS Move: acende a esfera, mostra a bateria e calibra. Fala direto com /dev/hidraw*.
+Pelo cabo USB o controle carrega e aceita a cor, mas NAO manda leitura: bateria e sensores so pelo Bluetooth."""
+import json, os, re, select, threading, time
+
+SYS = "/sys/class/hidraw"
+MODELOS = {0x03D5: "PS Move (PS3)", 0x0C5E: "PS Move (PS4)"}
+PADRAO = {"ligada": False, "cor": "#ff00aa", "brilho": 100, "usar": False}  # usar: so mexe na luz depois que o dono escolher
+BATERIA = {0: "menos de 20%", 1: "20%", 2: "40%", 3: "60%", 4: "80%", 5: "cheia", 0xEE: "carregando", 0xEF: "cheia"}
+trava = threading.Lock()
+arquivo = None
+vivos = {}  # controles vistos pelo Bluetooth: id -> (bateria, quando)
+
+
+def controles():
+    achados = []
+    for n in sorted(os.listdir(SYS)) if os.path.isdir(SYS) else []:
+        try:
+            with open(f"{SYS}/{n}/device/uevent") as f:
+                u = dict(l.strip().split("=", 1) for l in f if "=" in l)
+            bus, vendedor, produto = (int(x, 16) for x in u["HID_ID"].split(":"))
+        except (OSError, ValueError, KeyError):
+            continue
+        if vendedor == 0x054C and produto in MODELOS:
+            achados.append({"id": n, "chave": u.get("HID_UNIQ") or n, "modelo": MODELOS[produto], "zcm2": produto == 0x0C5E, "ligacao": "bluetooth" if bus == 5 else "usb"})
+    return achados
+
+
+def ler_tudo():
+    try:
+        with open(arquivo, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def gravar(d):
+    with open(arquivo + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(d, f)
+    os.replace(arquivo + ".tmp", arquivo)
+
+
+def luz():
+    return {**PADRAO, **ler_tudo().get("luz", {})}
+
+
+def relatorio_luz(c):
+    """Relatorio 0x06 do psmoveapi: tipo, zero, r, g, b, 0, vibracao, 0, 0."""
+    q = c["brilho"] / 100 if c["ligada"] else 0
+    return bytes([0x06, 0, *(round(int(c["cor"][i:i + 2], 16) * q) for i in (1, 3, 5)), 0, 0, 0, 0])
+
+
+def abrir(i):
+    return os.open("/dev/" + i, os.O_RDWR | os.O_NONBLOCK)
+
+
+def acender(c):
+    """Devolve a mensagem de erro, ou vazio se deu certo."""
+    erro = ""
+    for m in controles():
+        try:
+            fd = abrir(m["id"])
+            try:
+                os.write(fd, relatorio_luz(c))
+            finally:
+                os.close(fd)
+        except PermissionError:
+            erro = "O painel não tem permissão pra falar com o controle. Tira o cabo e coloca de novo."
+        except OSError as e:
+            erro = "O controle não respondeu: " + (e.strerror or "erro")
+    return erro
+
+
+def amostras(i, quantas, prazo):
+    """Le os relatorios de entrada (so chegam pelo Bluetooth)."""
+    fd, fim, l = abrir(i), time.monotonic() + prazo, []
+    try:
+        while len(l) < quantas and time.monotonic() < fim:
+            if select.select([fd], [], [], 0.2)[0]:
+                d = os.read(fd, 64)
+                if len(d) >= 37 and d[0] == 0x01:
+                    l.append(d)
+    finally:
+        os.close(fd)
+    return l
+
+
+def vetor(d, inicio, zcm2):
+    v = [d[inicio + k] | d[inicio + k + 1] << 8 for k in (0, 2, 4)]
+    return [x - 0x10000 if x & 0x8000 else x for x in v] if zcm2 else [x - 0x8000 for x in v]
+
+
+def calibrar(i):
+    """Zera o giroscopio com o controle parado."""
+    m = next((m for m in controles() if m["id"] == i), None)
+    if not m:
+        raise ValueError("Esse controle não está mais conectado.")
+    if m["ligacao"] != "bluetooth":
+        raise ValueError("Pra calibrar, o controle precisa estar no Bluetooth. Pelo cabo ele não manda os sensores.")
+    try:
+        l = amostras(i, 200, 6)
+    except OSError:
+        raise ValueError("Não deu pra ler o controle.")
+    if len(l) < 50:
+        raise ValueError("O controle não mandou leituras. Aperta o botão PS e tenta de novo.")
+    eixos = list(zip(*(vetor(d, 25, m["zcm2"]) for d in l)))
+    media = [sum(e) / len(e) for e in eixos]
+    desvio = [(sum((x - a) ** 2 for x in e) / len(e)) ** 0.5 for e, a in zip(eixos, media)]
+    if max(desvio) > 60:
+        raise ValueError("O controle se mexeu. Deixa ele parado na mesa e tenta de novo.")
+    r = {"giro": [round(x, 1) for x in media], "tremor": round(max(desvio), 1), "quando": int(time.time())}
+    with trava:
+        d = ler_tudo()
+        d.setdefault("calibracao", {})[m["chave"]] = r
+        gravar(d)
+    return r
+
+
+def mudar(d):
+    with trava:
+        t = ler_tudo()
+        c = {**PADRAO, **t.get("luz", {})}
+        if isinstance(d.get("ligada"), bool):
+            c["ligada"] = d["ligada"]
+        if re.fullmatch(r"#[0-9a-f]{6}", str(d.get("cor", ""))):
+            c["cor"] = d["cor"]
+        if isinstance(d.get("brilho"), int) and 5 <= d["brilho"] <= 100:
+            c["brilho"] = d["brilho"]
+        c["usar"] = True
+        t["luz"] = c
+        gravar(t)
+    return acender(c)
+
+
+def ver():
+    t, agora = ler_tudo(), time.time()
+    l = []
+    for m in controles():
+        bat, quando = vivos.get(m["chave"], (None, 0))
+        estado = "carregando pelo cabo" if m["ligacao"] == "usb" else BATERIA.get(bat, "sem leitura") if agora - quando < 30 else "sem leitura"
+        l.append({**m, "bateria": estado, "calibracao": t.get("calibracao", {}).get(m["chave"])})
+    return {"controles": l, "luz": {**PADRAO, **t.get("luz", {})}}
+
+
+def rodar():
+    """O controle apaga a esfera sozinho em poucos segundos, entao a cor precisa ser reenviada."""
+    volta = 0
+    while True:
+        time.sleep(2)
+        try:
+            c = luz()
+            if c["usar"] and c["ligada"]:
+                acender(c)
+            if volta % 5 == 0:
+                for m in controles():
+                    if m["ligacao"] == "bluetooth":
+                        l = amostras(m["id"], 1, 0.5)
+                        if l:
+                            vivos[m["chave"]] = (l[0][12], time.time())
+            volta += 1
+        except (OSError, ValueError, KeyError):
+            pass
+
+
+def iniciar(dados):
+    global arquivo
+    arquivo = os.path.join(dados, "psmove.json")
+    threading.Thread(target=rodar, daemon=True).start()
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/terminal.py" <<'FIM_MVOS_ARQUIVO'
 """Terminal do MV OS. Roda como a conta comum do painel: pra entrar tem que digitar a senha do usuario do Ubuntu."""
@@ -2756,6 +2991,27 @@ async function verTerminal(){
  if(!term.element)term.open(caixaTerm);
  pintarBotoes();requestAnimationFrame(()=>{caber();if(termId)mandar({acao:"tamanho",c:term.cols,l:term.rows});term.focus()});
  if(nova&&termId)escutar(termId)}
+FIM_MVOS_ARQUIVO
+cat > "$PASTA/psmove.js" <<'FIM_MVOS_ARQUIVO'
+"use strict";
+/* central do PS Move */
+const CORES_MOVE=["#ff0000","#ff7a00","#ffd500","#00ff40","#00e5ff","#0040ff","#8000ff","#ff00aa","#ffffff"];
+async function verPSMove(){
+ const r=await api("psmove");if(vista!=="psmove")return;const c=r.luz;
+ const mudar=async d=>{await tentar(()=>api("psmove",d));await tentar(verPSMove)};
+ const cor=el("input",{type:"color",value:c.cor,"aria-label":"Outra cor",onchange:e=>mudar({cor:e.target.value,ligada:true})});
+ const brilho=el("input",{type:"range",min:5,max:100,value:c.brilho,"aria-label":"Brilho",onchange:e=>mudar({brilho:+e.target.value})});
+ const calibrar=m=>formulario("Calibrar o controle",[el("p",{},"Deixa o controle parado em cima da mesa e não encosta nele por uns segundos.")],"Calibrar",async()=>{await api("psmove",{acao:"calibrar",id:m.id});avisar("Calibrado.");await verPSMove()});
+ pagina(el("div.topo",{},el("h1",{},"PS Move"),el("button.botao",{onclick:()=>tentar(verPSMove)},"Atualizar")),
+  r.controles.length?r.controles.map(m=>bloco(m.modelo,null,el("p",{},`${m.ligacao==="usb"?"No cabo USB":"No Bluetooth"} · bateria: ${m.bateria}`),
+   el("p.sub",{},m.calibracao?`Calibrado em ${new Date(m.calibracao.quando*1000).toLocaleString("pt-BR")}`:"Ainda não foi calibrado."),
+   m.ligacao==="bluetooth"?el("button.botao",{onclick:()=>calibrar(m)},"Calibrar"):el("p.sub",{},"Pelo cabo ele carrega e muda de cor. Pra calibrar e ver a porcentagem, precisa estar no Bluetooth.")))
+  :el("div.vidro.vazio",{},"Nenhum PS Move conectado. Liga ele no servidor com um cabo de dados e toca em Atualizar."),
+  bloco("Luz da esfera",null,el("div.opcoes",{},
+   opcao("Luz",grupo(c.ligada?"sim":"nao",[["sim","Ligada"],["nao","Desligada"]],k=>mudar({ligada:k==="sim"}))),
+   opcao("Cor",grupo(c.cor,CORES_MOVE.map((k,i)=>[k,["Vermelho","Laranja","Amarelo","Verde","Ciano","Azul","Roxo","Rosa","Branco"][i],k]),k=>mudar({cor:k,ligada:true}))),
+   opcao("Outra cor",cor),opcao("Brilho",brilho),el("small",{},"Com a luz ligada a carga demora um pouco mais."))));
+}
 FIM_MVOS_ARQUIVO
 cat > "$PASTA/ajudante.py" <<'FIM_MVOS_ARQUIVO'
 #!/usr/bin/python3 -IXutf8
@@ -3273,13 +3529,79 @@ def rede_desligar():
         subprocess.run(["/usr/bin/smbpasswd", "-x", "mvos"], capture_output=True)
 
 
+PROIBIDAS = ("/proc", "/sys", "/dev", "/run", "/opt/liquidos", "/var/lib/liquidos", "/etc/sudoers.d")
+
+
+def pasta_real(p):
+    p = os.path.realpath("/" + str(p).lstrip("/"))
+    if any(p == x or p.startswith(x + "/") for x in PROIBIDAS):
+        falha("Essa pasta é do sistema, o MV OS não mexe nela.")
+    if not os.path.isdir(p):
+        falha("Essa pasta não existe.")
+    return p
+
+
+def raiz_listar():
+    p = pasta_real(json.loads(sys.stdin.read()).get("pasta", "/"))
+    itens = []
+    with os.scandir(p) as it:
+        for e in it:
+            try:
+                e.name.encode()
+                d = e.is_dir()
+                itens.append({"nome": e.name, "pasta": d, "t": 0 if d else e.stat(follow_symlinks=False).st_size})
+            except (OSError, UnicodeEncodeError):
+                continue
+    itens.sort(key=lambda i: (not i["pasta"], i["nome"].lower()))
+    print(json.dumps({"p": p, "itens": itens[:1000]}))
+
+
+def raiz_gravar():
+    """Le uma linha com os dados e depois o arquivo. Nunca sobrescreve."""
+    ent = sys.stdin.buffer
+    d = json.loads(ent.readline(20000))
+    pasta, nome, resta = pasta_real(d["pasta"]), str(d["nome"]), int(d["tam"])
+    if not nome or nome in (".", "..") or "/" in nome or "\0" in nome:
+        falha("Esse nome não pode ser usado.")
+    if resta < 0 or resta > shutil.disk_usage(pasta).free - 1024**3:
+        falha("Não cabe no disco.")
+    base, ext = os.path.splitext(nome)
+    final, i = os.path.join(pasta, nome), 2
+    while True:
+        try:
+            fd = os.open(final, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+            break
+        except FileExistsError:
+            final, i = os.path.join(pasta, f"{base} ({i}){ext}"), i + 1
+    ok = False
+    try:
+        with os.fdopen(fd, "wb") as f:
+            while resta:
+                b = ent.read(min(262144, resta))
+                if not b:
+                    falha("O envio parou no meio.")
+                f.write(b)
+                resta -= len(b)
+            dono = os.stat(pasta).st_uid
+            if dono == 0:  # na pasta do root, o arquivo fica com a conta da pessoa
+                dono = next((u.pw_uid for u in pwd.getpwall() if 1000 <= u.pw_uid < 60000), 0)
+            os.fchown(f.fileno(), dono, pwd.getpwuid(dono).pw_gid)
+            os.fchmod(f.fileno(), 0o644)
+        ok = True
+    finally:
+        if not ok:
+            os.remove(final)
+    print(json.dumps({"nome": os.path.basename(final)}))
+
+
 def main():
     a = sys.argv[1:]
     acao, app = (a + ["", ""])[:2]
     if app and not ID.fullmatch(app):
         falha("App inválido.")
     simples = {"backup-ver": backup_ver, "backup-config": backup_config, "backup-iniciar": backup_iniciar, "backup-rodar": backup_rodar,
-               "voltar-versao": voltar_versao, "registro-painel": registro_painel, "rede-ligar": rede_ligar, "rede-desligar": rede_desligar}
+               "voltar-versao": voltar_versao, "registro-painel": registro_painel, "rede-ligar": rede_ligar, "rede-desligar": rede_desligar,
+               "raiz-listar": raiz_listar, "raiz-gravar": raiz_gravar}
     if acao in simples:
         simples[acao]()
     elif acao == "energia" and app in ("reiniciar", "desligar"):
@@ -3395,6 +3717,7 @@ cat > "$PASTA/index.html" <<'FIM_MVOS_ARQUIVO'
 <script src="xterm.js"></script>
 <script src="xterm-fit.js"></script>
 <script src="terminal.js"></script>
+<script src="psmove.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
@@ -4605,6 +4928,7 @@ function el(t,p={},...f){const[n,...c]=t.split(".");const e=document.createEleme
  for(const[k,v]of Object.entries(p)){if(k.startsWith("on"))e[k]=v;else if(k==="style")Object.assign(e.style,v);else if(k in e&&!k.includes("-"))e[k]=v;else e.setAttribute(k,v)}
  e.append(...f.flat().filter(x=>x!=null&&x!==false));return e}
 const D={
+ psmove:'<circle cx="12" cy="7" r="4.500"/><path d="M9.500 11.500 10 20a2 2 0 0 0 4 0l.500-8.500M12 14v2"/>',
  inicio:'<path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1Z"/>',pasta:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2.500h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
  loja:'<rect x="4" y="4" width="6.500" height="6.500" rx="1.500"/><rect x="13.500" y="4" width="6.500" height="6.500" rx="1.500"/><rect x="4" y="13.500" width="6.500" height="6.500" rx="1.500"/><path d="M16.750 13.500v6.500M13.500 16.750H20"/>',
  disco:'<rect x="3" y="13" width="18" height="6.500" rx="2"/><path d="m4 13 2.500-7.500h11L20 13M7 16.250h.01M11 16.250h6"/>',ajustes:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
@@ -4622,7 +4946,7 @@ const D={
 D.filme=D["Vídeos"];D.nota=D["Músicas"];D.papel=D.Documentos;D.Pasta=D.pasta;
 function ic(n){const t=document.createElement("template");t.innerHTML=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${D[n]||D.cubo}</svg>`;return t.content.firstChild}
 const mem={ler(k){try{return localStorage.getItem(k)}catch{return null}},por(k,v){try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch{}}};
-let sessao=mem.ler("sessao"),E=null,catalogo=null,vista="",editando=false,relogio;
+let sessao=null,E=null,catalogo=null,vista="",editando=false,relogio;
 const ocupado=new Set();
 /* visual: fica salvo no servidor, igual em todos os aparelhos */
 let V={},papelUrl="";
@@ -4838,12 +5162,12 @@ function formulario(titulo,campos,botao,enviar,perigo){
 const campo=(rot,p={})=>{const i=el(p.linhas?"textarea":"input",p.linhas?{rows:p.linhas,...p}:p);const l=el("label",{},rot,i);l.campo=i;return l};
 
 /* navegacao */
-const SECOES=[["inicio","Início","inicio"],["arquivos","Arquivos","pasta"],["fotos","Fotos","Fotos"],["musicas","Músicas","Músicas"],["notas","Notas","notas"],["apps","Apps","loja"],["monitor","Monitor","pulso"],["terminal","Terminal","terminal"],["ajustes","Ajustes","ajustes"]];
-const NO_MAIS=["musicas","notas","monitor","terminal","ajustes"];
-const SO_DONO=["apps","monitor","terminal"],membro=()=>!!E?.conta;
+const SECOES=[["inicio","Início","inicio"],["arquivos","Arquivos","pasta"],["fotos","Fotos","Fotos"],["musicas","Músicas","Músicas"],["notas","Notas","notas"],["apps","Apps","loja"],["monitor","Monitor","pulso"],["terminal","Terminal","terminal"],["psmove","PS Move","psmove"],["ajustes","Ajustes","ajustes"]];
+const NO_MAIS=["musicas","notas","monitor","terminal","psmove","ajustes"];
+const SO_DONO=["apps","monitor","terminal","psmove"],membro=()=>!!E?.conta;
 function montarMenu(){$("secoes").replaceChildren(...SECOES.filter(s=>!membro()||!SO_DONO.includes(s[0])).map(([k,n,i])=>el("a"+(!membro()&&NO_MAIS.includes(k)?".sogrande":""),{href:"#"+k,"data-k":k},ic(i),n)),membro()?"":el("button",{id:"mais",onclick:abrirMais},ic("menu"),"Mais"))}
 function abrirMais(){const l=(h,i,n,cor)=>el("a",{href:h,onclick:fechar},cor?el("span.lad",{style:{background:cor}},ic(i)):ic(i),n);
- abrir(false,el("div.corpo",{},el("h2",{},V.nome),el("div.folha",{},el("button",{onclick:()=>{fechar();buscaRapida()}},ic("lupa"),"Buscar"),l("#musicas","Músicas","Músicas"),l("#notas","notas","Notas"),!membro()&&l("#monitor","pulso","Monitor"),!membro()&&l("#terminal","terminal","Terminal"),l("#ajustes","ajustes","Ajustes"+(E.atualizacao.tem?" (tem atualização)":"")),janelas.length>0&&el("p.sub",{},"Apps abertos"),janelas.map(j=>l("#abrir/"+j.id,j.icone,j.nome,j.cor||"#4a5a63"))),el("p.sub",{},`${tam(E.disco.total-E.disco.usado)} livres · versão ${E.versao}`),el("div.acoes",{},cancelar("Fechar"))))}
+ abrir(false,el("div.corpo",{},el("h2",{},V.nome),el("div.folha",{},el("button",{onclick:()=>{fechar();buscaRapida()}},ic("lupa"),"Buscar"),l("#musicas","Músicas","Músicas"),l("#notas","notas","Notas"),!membro()&&l("#monitor","pulso","Monitor"),!membro()&&l("#terminal","terminal","Terminal"),!membro()&&l("#psmove","psmove","PS Move"),l("#ajustes","ajustes","Ajustes"+(E.atualizacao.tem?" (tem atualização)":"")),janelas.length>0&&el("p.sub",{},"Apps abertos"),janelas.map(j=>l("#abrir/"+j.id,j.icone,j.nome,j.cor||"#4a5a63"))),el("p.sub",{},`${tam(E.disco.total-E.disco.usado)} livres · versão ${E.versao}`),el("div.acoes",{},cancelar("Fechar"))))}
 const rota=()=>{const[k,...r]=location.hash.slice(1).split("/");if(k==="abrir")return["abrir",r[0]||""];return[SECOES.some(s=>s[0]===k)&&!(membro()&&SO_DONO.includes(k))?k:"inicio",r.map(x=>{try{return decodeURIComponent(x)}catch{return x}}).join("/")]};
 const irPara=p=>location.hash="arquivos"+(p?"/"+p.split("/").map(encodeURIComponent).join("/"):"");
 async function mostrar(){
@@ -4851,7 +5175,7 @@ async function mostrar(){
  $("navegador").hidden=k!=="abrir";$("conteudo").hidden=k==="abrir";document.documentElement.classList.toggle("navegando",k==="abrir");if(k!=="abrir"){cheia(false);pintarAbertos()}
  document.querySelectorAll("#secoes a").forEach(a=>a.dataset.k===k?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"));
  titulo();if($("mais"))NO_MAIS.includes(k)?$("mais").setAttribute("aria-current","page"):$("mais").removeAttribute("aria-current");scrollTo(0,0);
- await tentar(()=>({inicio:verInicio,abrir:()=>verJanela(r),arquivos:()=>verArquivos(r),apps:verApps,fotos:verFotos,musicas:verMusicas,notas:()=>verNotas(r),monitor:verMonitor,terminal:verTerminal,ajustes:verAjustes})[k]())}
+ await tentar(()=>({inicio:verInicio,abrir:()=>verJanela(r),arquivos:()=>verArquivos(r),apps:verApps,fotos:verFotos,musicas:verMusicas,notas:()=>verNotas(r),monitor:verMonitor,terminal:verTerminal,psmove:verPSMove,ajustes:verAjustes})[k]())}
 window.onhashchange=mostrar;
 let guardado=null;try{guardado=JSON.parse(mem.ler("visual"))}catch{}
 aplicar(guardado||{nome:"MV OS",modo:"escuro",fundo:"mare",cores:["#0e5d66","#7d3b30","#0a3a50"],destaque:"#ffd3a0",vidro:50,escurecer:30,cantos:22,icones:"m",menu:"lado",fonte:"padrao",epoca:"auto",hora:"auto",enfeites:"muito"});
@@ -5041,6 +5365,7 @@ let modoArq=mem.ler("modoArq")==="grade"?"grade":"lista";
 let P="",itens=[],livre=0,sel=new Set();
 async function verArquivos(p){
  if(p===".lixeira")return verLixeira();
+ if(p===".raiz"||p.startsWith(".raiz/"))return verRaiz(p.slice(6));
  if(p.startsWith(".busca/"))return verBusca(p.slice(7));
  const r=await api("arquivos?p="+encodeURIComponent(p));P=r.p;itens=r.itens;livre=r.livre;sel.clear();desenharArquivos()}
 async function verBusca(q){
@@ -5066,7 +5391,7 @@ function opcoes(i){sel=new Set([i.p]);const ac=acoesDe(i);sel.clear();
 const caixinha=i=>el("label",{},el("input",{type:"checkbox","aria-label":"Selecionar "+i.nome,onchange:e=>{e.target.checked?sel.add(i.p):sel.delete(i.p);marcar()}}));
 function desenharArquivos(){
  const editaveis=itens.filter(i=>!i.fixa);
- pagina(el("div",{id:"tarefa",className:"vidro",hidden:true}),el("div.topo",{},migalhas(),caixaBusca(),el("div.par2",{role:"group","aria-label":"Jeito de mostrar"},[["lista","Lista"],["grade","Grade"]].map(([k,n])=>el("button.botao",{"aria-pressed":modoArq===k,"aria-label":n,title:n,onclick:()=>{modoArq=k;mem.por("modoArq",k);desenharArquivos()}},ic(k)))),el("button.botao.leve.so",{onclick:()=>irPara(".lixeira")},ic("lixo"),el("span",{},"Lixeira")),el("button.botao.so",{onclick:criar},ic("mais"),el("span",{},"Adicionar")),el("button.botao.forte.fab",{onclick:()=>$("escolher").click()},ic("enviar"),"Enviar")),
+ pagina(el("div",{id:"tarefa",className:"vidro",hidden:true}),el("div.topo",{},migalhas(),caixaBusca(),el("div.par2",{role:"group","aria-label":"Jeito de mostrar"},[["lista","Lista"],["grade","Grade"]].map(([k,n])=>el("button.botao",{"aria-pressed":modoArq===k,"aria-label":n,title:n,onclick:()=>{modoArq=k;mem.por("modoArq",k);desenharArquivos()}},ic(k)))),el("button.botao.leve.so",{onclick:()=>irPara(".lixeira")},ic("lixo"),el("span",{},"Lixeira")),!membro()&&el("button.botao.leve.so",{onclick:()=>irPara(".raiz")},ic("disco"),el("span",{},"Pasta raiz")),el("button.botao.so",{onclick:criar},ic("mais"),el("span",{},"Adicionar")),el("button.botao.forte.fab",{onclick:()=>$("escolher").click()},ic("enviar"),"Enviar")),
   el("div",{id:"barraSel"}),
   itens.length&&modoArq==="grade"?el("div.grade",{},itens.map(i=>el("div.arq.cartao",{"data-p":i.p},!i.fixa&&caixinha(i),!i.fixa&&trespontos(i),el("button.abre",{title:i.nome,onclick:()=>tocar(i)},ladrilho(i,true),el("span.nome",{},i.nome),el("small",{},i.pasta?"Pasta":tam(i.t))))))
   :itens.length?el("div.vidro.tabela",{},
@@ -5149,21 +5474,30 @@ async function verLixeira(){
   l.length?el("div.vidro.lista",{},l.map(i=>el("div.item",{},el("div.nome",{},i.nome,el("small",{},`Estava em ${i.de==="."?"Meus arquivos":i.de} · ${data(i.quando)}`)),el("button.botao",{onclick:acao(i,"restaurar","Restaurado.")},"Restaurar"),el("button.botao.leve",{onclick:()=>formulario(`Apagar “${i.nome}” pra sempre?`,[el("p",{},"Não dá pra desfazer.")],"Apagar",async()=>{await api("lixeira",{acao:"apagar",id:i.id});await verLixeira()},true)},"Apagar"))))
   :el("div.vidro.vazio",{},"A lixeira está vazia."))}
 
+/* pasta raiz do servidor: so o dono, confirmando a senha. So envia e olha, nao apaga */
+async function verRaiz(p){
+ let r;P=".raiz-fechada";
+ try{r=await api("raiz?p="+encodeURIComponent("/"+p))}catch(x){
+  pagina(el("div.topo",{},el("h1",{},"Pasta raiz"),el("button.botao",{onclick:()=>irPara("")},"Voltar")),el("div.vidro.convite.alto",{},ic("disco"),el("p",{},x.message),el("button.botao.forte",{onclick:()=>{const s=campo("Senha do painel",{type:"password",autocomplete:"current-password"});formulario("Abrir a pasta raiz",[el("p",{},"Aqui são os arquivos do sistema do servidor. Fica aberta por 15 minutos."),s],"Abrir",async()=>{await api("raiz",{senha:s.campo.value});await verRaiz(p)},true)}},"Digitar a senha")));return}
+ p=r.p.slice(1);P=".raiz/"+p;const ps=p?p.split("/"):[],vai=c=>irPara(".raiz"+(c?"/"+c:""));
+ pagina(el("div.topo",{},el("div.migalhas",{},el("button",{onclick:()=>vai("")},"/"),ps.map((n,i)=>[i?"/":"",el("button",{onclick:()=>vai(ps.slice(0,i+1).join("/"))},n)])),el("button.botao",{onclick:()=>irPara("")},"Meus arquivos"),el("button.botao.forte.fab",{onclick:()=>$("escolher").click()},ic("enviar"),"Enviar aqui")),
+  el("div.vidro.lista",{},r.itens.length?r.itens.map(i=>el("div.item",{},el("div.nome",{},i.pasta?el("button.botao.leve",{onclick:()=>vai([...ps,i.nome].join("/"))},ic("pasta"),i.nome):i.nome,el("small",{},i.pasta?"Pasta":tam(i.t))))):el("p.sub",{},"Pasta vazia.")))}
+
 /* envio de arquivos: um de cada vez, pra nao pesar no servidor */
 const fila=[];let enviando=false;
-function enfileirar(arqs){const p=P.startsWith(".")?"":P;for(const a of arqs){const f=a.f||a,sub=a.sub??(f.webkitRelativePath||"").split("/").slice(0,-1).join("/");fila.push({f,p,sub,pct:0,st:"espera"})};desenharEnvios();proximo()}
+function enfileirar(arqs){const raiz=P===".raiz"||P.startsWith(".raiz/"),p=raiz?"/"+P.slice(6):P.startsWith(".")?"":P;for(const a of arqs){const f=a.f||a,sub=raiz?"":a.sub??(f.webkitRelativePath||"").split("/").slice(0,-1).join("/");fila.push({f,p,sub,raiz,pct:0,st:"espera"})};desenharEnvios();proximo()}
 async function proximo(){
  if(enviando)return;const t=fila.find(x=>x.st==="espera");if(!t){return}
  enviando=true;t.st="indo";
- await new Promise(ok=>{const x=t.x=new XMLHttpRequest();x.open("PUT",`/api/enviar?p=${encodeURIComponent(t.p)}&nome=${encodeURIComponent(t.f.name)}&data=${Math.floor(t.f.lastModified/1000)}${t.sub?"&sub="+encodeURIComponent(t.sub):""}`);
+ await new Promise(ok=>{const x=t.x=new XMLHttpRequest();x.open("PUT",`/api/${t.raiz?"raiz":"enviar"}?p=${encodeURIComponent(t.p)}&nome=${encodeURIComponent(t.f.name)}&data=${Math.floor(t.f.lastModified/1000)}${t.sub?"&sub="+encodeURIComponent(t.sub):""}`);
   x.setRequestHeader("X-Liquid",sessao||"");x.setRequestHeader("Content-Type","application/octet-stream");
   x.upload.onprogress=e=>{t.pct=e.total?100*e.loaded/e.total:100;desenharEnvios()};
   x.onload=()=>{if(x.status===200)t.st="ok";else{t.st="erro";try{t.erro=JSON.parse(x.response).erro}catch{t.erro="Não deu pra enviar."}if(x.status===401)telaLogin()}ok()};
   x.onerror=()=>{t.st="erro";t.erro="A conexão caiu no meio do envio.";ok()};x.onabort=()=>{t.st="erro";t.erro="Cancelado.";ok()};
-  if(t.f.size>livre&&livre){t.st="erro";t.erro="Não cabe no servidor.";return ok()}
+  if(!t.raiz&&t.f.size>livre&&livre){t.st="erro";t.erro="Não cabe no servidor.";return ok()}
   x.send(t.f)});
  enviando=false;desenharEnvios();
- if(t.st==="ok"&&!fila.some(x=>x.st==="espera")){if(vista==="arquivos"&&t.p===P&&!sel.size)tentar(recarregar);if(vista==="fotos"&&!caixa.open)tentar(verFotos);if(vista==="inicio")carregarCasa()}
+ if(t.st==="ok"&&!fila.some(x=>x.st==="espera")){if(t.raiz&&vista==="arquivos"&&P.startsWith(".raiz"))tentar(recarregar);if(vista==="arquivos"&&t.p===P&&!sel.size)tentar(recarregar);if(vista==="fotos"&&!caixa.open)tentar(verFotos);if(vista==="inicio")carregarCasa()}
  proximo()}
 function desenharEnvios(){
  const c=$("envios"),falta=fila.filter(t=>t.st==="espera"||t.st==="indo").length;c.hidden=!fila.length;if(!fila.length)return c.replaceChildren();
@@ -5174,7 +5508,7 @@ function desenharEnvios(){
 $("escolher").onchange=$("escolherFotos").onchange=$("escolherPasta").onchange=e=>{enfileirar([...e.target.files]);e.target.value=""};
 async function abrirPasta(ent,sub){const l=[];if(ent.isFile){l.push({f:await new Promise((a,b)=>ent.file(a,b)),sub});return l}
  const lei=ent.createReader(),cam=sub?sub+"/"+ent.name:ent.name;for(;;){const x=await new Promise((a,b)=>lei.readEntries(a,b));if(!x.length)return l;for(const e of x)l.push(...await abrirPasta(e,cam))}}
-const temArquivo=e=>vista==="arquivos"&&!P.startsWith(".lixeira")&&!P.startsWith(".busca/")&&[...e.dataTransfer?.types||[]].includes("Files");
+const temArquivo=e=>vista==="arquivos"&&!P.startsWith(".lixeira")&&P!==".raiz-fechada"&&!P.startsWith(".busca/")&&[...e.dataTransfer?.types||[]].includes("Files");
 addEventListener("dragover",e=>{if([...e.dataTransfer?.types||[]].includes("Files"))e.preventDefault();if(temArquivo(e))$("conteudo").classList.add("soltar")});
 addEventListener("dragleave",e=>{if(!e.relatedTarget)$("conteudo").classList.remove("soltar")});
 addEventListener("drop",e=>{if([...e.dataTransfer?.types||[]].includes("Files"))e.preventDefault();$("conteudo").classList.remove("soltar");if(!temArquivo(e))return;
@@ -5403,19 +5737,13 @@ function pintarLogin(){
  if(epoca&&V.enfeites!=="pouco"){$("cara").append(coroa());const c=EPOCAS[epoca].chapeu;if(c)$("cara").append(svg("gorro","0 0 24 20",CHAPEUS[c]))}
  vestirBlocos()}
 function mostrarLogin(p){porta=p;$("painel").hidden=true;$("login").hidden=false;$("erroLogin").textContent="";$("usuario").value=p==="outra"?"":perfil.c||"dono";$("senha").value="";pintarLogin();ceu.ligar();$(p==="entrar"?"bEntrar":p==="senha"?"senha":"usuario").focus({preventScroll:true})}
-function telaLogin(){fecharTodas();pararMusica();descartarProva();cheia(false);clearInterval(relogio);sessao=null;mem.por("sessao",null);if(caixa.open)fechar();E=null;mostrarLogin(perfil?"senha":"outra")}
+function telaLogin(){fecharTodas();pararMusica();descartarProva();cheia(false);clearInterval(relogio);sessao=null;if(caixa.open)fechar();E=null;mostrarLogin(perfil?"senha":"outra")}
 $("outraConta").onclick=()=>mostrarLogin(porta!=="outra"?"outra":sessao?"entrar":"senha");
 $("fotoLogin").onclick=()=>$("escolherAvatar").click();
 $("escolherAvatar").onchange=async e=>{const f=e.target.files[0];e.target.value="";if(!f)return;
  await tentar(async()=>{const im=await createImageBitmap(f).catch(()=>{throw new Error("Essa imagem não abriu. Tenta uma foto JPG ou PNG.")}),q=Math.min(im.width,im.height),c=el("canvas",{width:384,height:384}),x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,384,384);x.imageSmoothingQuality="high";x.drawImage(im,(im.width-q)/2,(im.height-q)/2,q,q,0,0,384,384);
   const b=await new Promise(r=>c.toBlob(r,"image/jpeg",.88)),r=await fetch("/api/avatar",{method:"PUT",headers:{"X-Liquid":sessao||""},body:b}),j=await r.json();if(r.status===401)telaLogin();if(!r.ok)throw new Error(r.status===401?"Entra de novo com a senha.":j.erro);
   if($("painel").hidden)lembrar(await api("estado"));else{await atualizar();if(vista==="ajustes")await verAjustes()}},"Foto do perfil trocada.")};
-/* confere a sessao por tras, pra ja pedir a senha se ela venceu e pegar o tema e a foto mais novos */
-async function abrirPorta(){
- if(!perfil){perfil={n:V.apelido||"MV",c:"",v:"",f:""}}
- mostrarLogin("entrar");let r;try{r=await fetch("/api/estado",{headers:{"X-Liquid":sessao}})}catch{return}
- if(!$("painel").hidden)return;if(r.status===401)return telaLogin();if(!r.ok)return;
- const e=await r.json();if(!$("painel").hidden)return;versaoPagina||=e.versao;aplicarPecas(e);aplicar(e.visual,e.papel);lembrar(e);pintarLogin()}
 async function comecar(){chegou(await api("estado"));versaoPagina||=E.versao;$("login").hidden=true;$("painel").hidden=false;await mostrar();pintar();if(mem.ler("atualizou")){mem.por("atualizou",null);novidades()}let falhou=0;clearInterval(relogio);
  relogio=setInterval(()=>{if(document.hidden||atualizando||!(["inicio","apps","ajustes"].includes(vista)||E?.tarefa))return;atualizar().then(()=>falhou=0,()=>{if(++falhou===3&&!$("painel").hidden)avisar("Sem conexão com o servidor. Tentando de novo…")})},3000)}
 if(!V.nome)V={nome:"MV OS"};
@@ -5423,8 +5751,11 @@ const comemorar=()=>{if(!epoca)return;const r=$("fLogin").getBoundingClientRect(
 $("fLogin").onsubmit=async ev=>{ev.preventDefault();$("erroLogin").textContent="";
  if(porta==="entrar"){const b=$("bEntrar");b.disabled=true;try{comemorar();await comecar()}catch(e){if(sessao)$("erroLogin").textContent=e.message}finally{b.disabled=false}return}
  try{const r=await fetch("/api/entrar",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({usuario:$("usuario").value,senha:$("senha").value})}),j=await r.json();if(!r.ok)throw new Error(j.erro);
-  sessao=j.sessao;mem.por("sessao",sessao);$("senha").value="";comemorar();await comecar()}catch(e){$("erroLogin").textContent=e.message||"Não deu pra entrar.";$("senha").select()}};
-sessao?abrirPorta():telaLogin();
+  sessao=j.sessao;$("senha").value="";comemorar();await comecar()}catch(e){$("erroLogin").textContent=e.message||"Não deu pra entrar.";$("senha").select()}};
+/* toda vez que a pagina carrega, pede a senha. Encerra a sessao que versoes antigas deixavam guardada no aparelho */
+const velha=mem.ler("sessao");
+if(velha){mem.por("sessao",null);fetch("/api/sair",{method:"POST",headers:{"X-Liquid":velha},body:"{}"}).catch(()=>{})}
+telaLogin();
 
 /* teclado do celular: a janela sobe junto em vez de ficar escondida atras dele */
 if(window.visualViewport){const f=()=>document.documentElement.style.setProperty("--teclado",Math.max(0,innerHeight-visualViewport.height-visualViewport.offsetTop)+"px");visualViewport.addEventListener("resize",f);visualViewport.addEventListener("scroll",f)}
@@ -5595,6 +5926,18 @@ FIM
 visudo -cf "$TMP" >/dev/null
 install -m 440 -o root -g root "$TMP" /etc/sudoers.d/liquidos
 rm -f "$TMP"
+
+# PS Move: deixa o painel falar com o controle e nao suspende a porta USB dele
+cat > /etc/udev/rules.d/99-mvos-psmove.rules <<'FIM'
+KERNEL=="hidraw*", KERNELS=="000[35]:054C:03D5.*", GROUP="liquidos", MODE="0660"
+KERNEL=="hidraw*", KERNELS=="000[35]:054C:0C5E.*", GROUP="liquidos", MODE="0660"
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="054c", ATTR{idProduct}=="03d5|0c5e", TEST=="power/control", ATTR{power/control}="on"
+FIM
+if command -v udevadm >/dev/null; then
+  modprobe hid_sony 2>/dev/null || true
+  udevadm control --reload-rules 2>/dev/null || true
+  udevadm trigger --subsystem-match=hidraw --subsystem-match=usb --action=add 2>/dev/null || true
+fi
 
 cat > /etc/systemd/system/liquidos.service <<FIM
 [Unit]
